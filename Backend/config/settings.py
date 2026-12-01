@@ -178,10 +178,14 @@ CORS_ALLOWED_ORIGINS = [
     origin.strip().rstrip('/')
     for origin in os.environ.get(
         'CORS_ALLOWED_ORIGINS',
-        'http://localhost:5173,http://127.0.0.1:5173',
+        'http://localhost:5173,http://127.0.0.1:5173,https://banking-sljl.onrender.com',
     ).split(',')
     if origin.strip()
 ]
+
+DEPLOYED_FRONTEND_ORIGIN = 'https://banking-sljl.onrender.com'
+if DEPLOYED_FRONTEND_ORIGIN not in CORS_ALLOWED_ORIGINS:
+    CORS_ALLOWED_ORIGINS.append(DEPLOYED_FRONTEND_ORIGIN)
 
 FRONTEND_URL = os.environ.get('FRONTEND_URL', '').strip().rstrip('/')
 if FRONTEND_URL and FRONTEND_URL not in CORS_ALLOWED_ORIGINS:
@@ -192,6 +196,8 @@ CSRF_TRUSTED_ORIGINS = [
     for origin in os.environ.get('CSRF_TRUSTED_ORIGINS', '').split(',')
     if origin.strip()
 ]
+if DEPLOYED_FRONTEND_ORIGIN not in CSRF_TRUSTED_ORIGINS:
+    CSRF_TRUSTED_ORIGINS.append(DEPLOYED_FRONTEND_ORIGIN)
 if RENDER_EXTERNAL_HOSTNAME:
     render_origin = f'https://{RENDER_EXTERNAL_HOSTNAME}'
     if render_origin not in CSRF_TRUSTED_ORIGINS:
