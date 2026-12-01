@@ -1,0 +1,121 @@
+from decimal import Decimal
+
+from django.core.management import call_command
+from django.test import TestCase
+from rest_framework.test import APIClient
+
+from accounts.models import Merchant
+from ledger.models import LedgerEntry
+from payments.models import Payment
+from wallet.models import Wallet
+
+
+class PaymentWorkflowTests(TestCase):
+    def setUp(self):
+        call_command('seed_demo_data')
+        self.customer_client = APIClient()
+        self.merchant_client = APIClient()
+        self.admin_client = APIClient()
+
+        cust_token = self.customer_client.post('/api/auth/login/', {
+            'portal': 'CUSTOMER',
+            'identifier': '+231770000001',
+            'password': '1234',
+        }, format='json').data['token']
+        self.customer_client.credentials(HTTP_AUTHORIZATION=f'Token {cust_token}')
+
+        merch_token = self.merchant_client.post('/api/auth/login/', {
+            'portal': 'MERCHANT',
+            'identifier': 'mer_demo_001',
+            'password': '1234',
+        }, format='json').data['token']
+        self.merchant_client.credentials(HTTP_AUTHORIZATION=f'Token {merch_token}')
+
+        admin_token = self.admin_client.post('/api/auth/login/', {
+            'portal': 'ADMIN',
+            'identifier': 'admin',
+            'password': 'admin123',
+        }, format='json').data['token']
+        self.admin_client.credentials(HTTP_AUTHORIZATION=f'Token {admin_token}')
+
+    def test_role_isolation(self):
+        self.assertEqual(self.customer_client.get('/api/merchant/overview/').status_code, 403)
+        self.assertEqual(self.customer_client.get('/api/operations/dashboard/').status_code, 403)
+        self.assertEqual(self.merchant_client.get('/api/wallet/').status_code, 403)
+        self.assertEqual(self.merchant_client.get('/api/operations/dashboard/').status_code, 403)
+        self.assertEqual(self.admin_client.get('/api/wallet/').status_code, 403)
+
+    def test_successful_and_failed_payment_workflow_and_duplicate_block(self):
+        # 1. Customer submits Food payment ($45.50) and Water payment ($20.00)
+        res_food = self.customer_client.post('/api/customer/payments/', {
+            'category': 'FOOD',
+            'amount': '45.50',
+            'description': 'Rice and groceries',
+        }, format='json')
+        self.assertEqual(res_food.status_code, 201)
+        self.assertEqual(res_food.data['payment']['status'], 'PROVIDER_PENDING')
+        food_id = res_food.data['payment']['id']
+
+        res_water = self.customer_client.post('/api/customer/payments/', {
+            'category': 'WATER',
+            'amount': '20.00',
+            'description': 'Monthly water bill',
+        }, format='json')
+        self.assertEqual(res_water.status_code, 201)
+        water_id = res_water.data['payment']['id']
+
+        # Wallet and merchant balances must NOT change while PROVIDER_PENDING
+        wallet = Wallet.objects.get(user__username='+231770000001')
+        merchant = Merchant.objects.get(merchant_id='mer_demo_001')
+        self.assertEqual(wallet.balance, Decimal('500.00'))
+        self.assertEqual(merchant.payable_balance, Decimal('0.00'))
+        self.assertEqual(LedgerEntry.objects.count(), 0)
+
+        # 2. Admin approves Food payment -> LEDGER_POSTED
+        proc_food = self.admin_client.post(f'/api/operations/payments/{food_id}/process/', {
+            'outcome': 'SUCCESS',
+        }, format='json')
+        self.assertEqual(proc_food.status_code, 200)
+        self.assertEqual(proc_food.data['payment']['status'], 'LEDGER_POSTED')
+
+        wallet.refresh_from_db()
+        merchant.refresh_from_db()
+        self.assertEqual(wallet.balance, Decimal('454.50'))
+        self.assertEqual(merchant.payable_balance, Decimal('45.50'))
+        self.assertEqual(LedgerEntry.objects.filter(payment_id=food_id).count(), 2)
+
+        # Duplicate processing on LEDGER_POSTED must fail
+        dup_food = self.admin_client.post(f'/api/operations/payments/{food_id}/process/', {
+            'outcome': 'SUCCESS',
+        }, format='json')
+        self.assertEqual(dup_food.status_code, 400)
+        wallet.refresh_from_db()
+        self.assertEqual(wallet.balance, Decimal('454.50'))
+
+        # 3. Admin marks Water payment FAILED
+        proc_water = self.admin_client.post(f'/api/operations/payments/{water_id}/process/', {
+            'outcome': 'FAILED',
+            'failure_reason': 'Provider timeout',
+        }, format='json')
+        self.assertEqual(proc_water.status_code, 200)
+        self.assertEqual(proc_water.data['payment']['status'], 'FAILED')
+
+        wallet.refresh_from_db()
+        merchant.refresh_from_db()
+        self.assertEqual(wallet.balance, Decimal('454.50'))
+        self.assertEqual(merchant.payable_balance, Decimal('45.50'))
+        self.assertEqual(LedgerEntry.objects.filter(payment_id=water_id).count(), 0)
+
+        # Duplicate processing on FAILED must fail
+        dup_water = self.admin_client.post(f'/api/operations/payments/{water_id}/process/', {
+            'outcome': 'SUCCESS',
+        }, format='json')
+        self.assertEqual(dup_water.status_code, 400)
+
+    def test_insufficient_balance_rejected(self):
+        res = self.customer_client.post('/api/customer/payments/', {
+            'category': 'FOOD',
+            'amount': '9999.00',
+        }, format='json')
+        self.assertEqual(res.status_code, 400)
+        self.assertEqual(Payment.objects.count(), 0)
