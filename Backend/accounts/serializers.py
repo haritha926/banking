@@ -1,7 +1,122 @@
+import re
+from decimal import Decimal
+
 from django.contrib.auth.models import User
+from django.db import transaction
 from rest_framework import serializers
 
 from accounts.models import Merchant, UserProfile
+from wallet.models import Wallet
+
+
+def normalize_phone_number(raw_phone, *, strict=True):
+    """Normalizes spaces/dashes/parentheses and optionally validates mobile number format."""
+    cleaned = re.sub(r'[\s\-\(\)]+', '', (raw_phone or '').strip())
+    if not cleaned:
+        if strict:
+            raise serializers.ValidationError({'phone': 'Mobile number is required for customer signup.'})
+        return ''
+    if strict and not re.match(r'^\+?[0-9]{7,15}$', cleaned):
+        raise serializers.ValidationError({
+            'phone': 'Enter a valid mobile number (7 to 15 digits, optional leading +).'
+        })
+    return cleaned
+
+
+class RegisterSerializer(serializers.Serializer):
+    """Validates and creates new Customer or Merchant accounts in PostgreSQL."""
+
+    account_type = serializers.ChoiceField(choices=['CUSTOMER', 'MERCHANT'])
+    password = serializers.CharField(write_only=True, min_length=4, max_length=128)
+    full_name = serializers.CharField(required=False, allow_blank=True, max_length=150)
+    phone = serializers.CharField(required=False, allow_blank=True, max_length=20)
+    business_name = serializers.CharField(required=False, allow_blank=True, max_length=150)
+    merchant_id = serializers.CharField(required=False, allow_blank=True, max_length=50)
+
+    def validate(self, attrs):
+        account_type = attrs['account_type']
+
+        if account_type == 'CUSTOMER':
+            full_name = (attrs.get('full_name') or '').strip()
+            phone = normalize_phone_number(attrs.get('phone'), strict=True)
+
+            if not full_name:
+                raise serializers.ValidationError({'full_name': 'Full name is required for customer signup.'})
+            if UserProfile.objects.filter(phone=phone).exists() or User.objects.filter(username=phone).exists():
+                raise serializers.ValidationError({'phone': 'An account with this mobile number already exists.'})
+
+            attrs['full_name'] = full_name
+            attrs['phone'] = phone
+            return attrs
+
+        # MERCHANT
+        business_name = (attrs.get('business_name') or '').strip()
+        merchant_id = (attrs.get('merchant_id') or '').strip()
+
+        if not business_name:
+            raise serializers.ValidationError({'business_name': 'Business name is required for merchant signup.'})
+        if not merchant_id:
+            raise serializers.ValidationError({'merchant_id': 'Merchant ID is required for merchant signup.'})
+        if not re.match(r'^[a-zA-Z0-9_-]{3,40}$', merchant_id):
+            raise serializers.ValidationError({
+                'merchant_id': 'Merchant ID must be 3-40 characters (letters, numbers, hyphens, or underscores).'
+            })
+        if Merchant.objects.filter(merchant_id=merchant_id).exists() or User.objects.filter(username=merchant_id).exists():
+            raise serializers.ValidationError({'merchant_id': 'This Merchant ID is already registered.'})
+
+        attrs['business_name'] = business_name
+        attrs['merchant_id'] = merchant_id
+        return attrs
+
+    @transaction.atomic
+    def create(self, validated_data):
+        account_type = validated_data['account_type']
+        password = validated_data['password']
+
+        if account_type == 'CUSTOMER':
+            parts = validated_data['full_name'].split(None, 1)
+            first_name = parts[0][:30]
+            last_name = parts[1][:150] if len(parts) > 1 else ''
+            phone = validated_data['phone']
+
+            user = User.objects.create_user(
+                username=phone,
+                password=password,
+                first_name=first_name,
+                last_name=last_name,
+            )
+            UserProfile.objects.create(
+                user=user,
+                role='CUSTOMER',
+                phone=phone,
+            )
+            Wallet.objects.create(
+                user=user,
+                balance=Decimal('500.00'),
+                currency='LRD',
+            )
+            return user
+
+        business_name = validated_data['business_name']
+        merchant_id = validated_data['merchant_id']
+
+        user = User.objects.create_user(
+            username=merchant_id,
+            password=password,
+            first_name=business_name[:30],
+        )
+        UserProfile.objects.create(
+            user=user,
+            role='MERCHANT',
+            phone=None,
+        )
+        Merchant.objects.create(
+            user=user,
+            merchant_id=merchant_id,
+            business_name=business_name,
+            payable_balance=Decimal('0.00'),
+        )
+        return user
 
 
 class LoginSerializer(serializers.Serializer):
@@ -39,10 +154,11 @@ class LoginSerializer(serializers.Serializer):
 
     def _find_user(self, identifier, portal):
         if portal == 'CUSTOMER':
-            profile = UserProfile.objects.select_related('user').filter(phone=identifier, role='CUSTOMER').first()
+            normalized = normalize_phone_number(identifier, strict=False)
+            profile = UserProfile.objects.select_related('user').filter(phone=normalized, role='CUSTOMER').first()
             if profile:
                 return profile.user
-            return User.objects.select_related('profile').filter(username=identifier, profile__role='CUSTOMER').first()
+            return User.objects.select_related('profile').filter(username=normalized, profile__role='CUSTOMER').first()
 
         if portal == 'MERCHANT':
             merchant = Merchant.objects.select_related('user__profile').filter(merchant_id=identifier).first()

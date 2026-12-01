@@ -21,6 +21,7 @@ const STATUS_MAP = {
   MISMATCH: { label: 'MISMATCH', className: 'badge-danger', Icon: AlertCircle },
   UNBALANCED: { label: 'UNBALANCED', className: 'badge-danger', Icon: AlertCircle },
   ACTIVE: { label: 'ACTIVE', className: 'badge-success', Icon: Activity },
+  INACTIVE: { label: 'INACTIVE', className: 'badge-danger', Icon: AlertCircle },
   DEBIT: { label: 'DEBIT', className: 'badge-danger', Icon: ArrowUpRight },
   CREDIT: { label: 'CREDIT', className: 'badge-success', Icon: ArrowDownLeft },
 };

@@ -40,7 +40,12 @@ export default function AdminDashboard() {
   const [ledgerSearch, setLedgerSearch] = useState('');
 
   const [eligibleData, setEligibleData] = useState({ eligible_payments: [], merchants: [] });
+  const [selectedSettlementMerchant, setSelectedSettlementMerchant] = useState('');
   const [batches, setBatches] = useState([]);
+  const [accountsData, setAccountsData] = useState({ customers: [], merchants: [] });
+  const [accountSearch, setAccountSearch] = useState('');
+  const [accountTypeFilter, setAccountTypeFilter] = useState('ALL');
+  const [accountStatusFilter, setAccountStatusFilter] = useState('');
   const [reconciliation, setReconciliation] = useState(null);
   const [savingRecon, setSavingRecon] = useState(false);
 
@@ -58,7 +63,7 @@ export default function AdminDashboard() {
     }
 
     try {
-      const [dashRes, pendingRes, allPayRes, ledgerRes, eligRes, batchRes, reconRes] =
+      const [dashRes, pendingRes, allPayRes, ledgerRes, eligRes, batchRes, reconRes, accRes] =
         await Promise.all([
           adminApi.getDashboard(),
           adminApi.getPayments('PROVIDER_PENDING'),
@@ -67,6 +72,7 @@ export default function AdminDashboard() {
           adminApi.getEligibleSettlements(),
           adminApi.getSettlements(),
           adminApi.getReconciliation(),
+          adminApi.getAccounts(),
         ]);
 
       setStats(dashRes.data.stats);
@@ -74,8 +80,20 @@ export default function AdminDashboard() {
       setAllPayments(allPayRes.data.payments || []);
       setLedgerData(ledgerRes.data);
       setEligibleData(eligRes.data);
+      setSelectedSettlementMerchant((prev) => {
+        const merchants = eligRes.data.merchants || [];
+        if (prev && merchants.some((m) => m.merchant_id === prev)) {
+          return prev;
+        }
+        const firstEligibleMerchant = eligRes.data.eligible_payments?.[0]?.merchant_id;
+        return firstEligibleMerchant || merchants[0]?.merchant_id || '';
+      });
       setBatches(batchRes.data.batches || []);
       setReconciliation(reconRes.data.reconciliation);
+      setAccountsData({
+        customers: accRes.data.customers || [],
+        merchants: accRes.data.merchants || [],
+      });
       setSelectedPaymentIds([]);
     } catch (err) {
       setAlert({
@@ -149,13 +167,10 @@ export default function AdminDashboard() {
     }
 
     if (confirmState.type === 'CREATE_SETTLEMENT') {
-      const firstSelected = eligibleData.eligible_payments.find((p) =>
-        selectedPaymentIds.includes(p.id)
-      );
       setCreatingBatch(true);
       try {
         const res = await adminApi.createSettlement({
-          merchant_id: firstSelected?.merchant_id,
+          merchant_id: selectedSettlementMerchant,
           payment_ids: selectedPaymentIds,
           notes: settlementNotes.trim(),
         });
@@ -199,15 +214,26 @@ export default function AdminDashboard() {
     }
   }
 
+  const merchantEligiblePayments = selectedSettlementMerchant
+    ? eligibleData.eligible_payments.filter((p) => p.merchant_id === selectedSettlementMerchant)
+    : [];
+
+  function handleSettlementMerchantChange(nextMerchantId) {
+    setSelectedSettlementMerchant(nextMerchantId);
+    setSelectedPaymentIds([]);
+  }
+
   function togglePaymentSelection(id) {
+    const target = merchantEligiblePayments.find((p) => p.id === id);
+    if (!target) return;
     setSelectedPaymentIds((prev) =>
       prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]
     );
   }
 
   function toggleSelectAllEligible() {
-    const allIds = eligibleData.eligible_payments.map((p) => p.id);
-    if (selectedPaymentIds.length === allIds.length) {
+    const allIds = merchantEligiblePayments.map((p) => p.id);
+    if (allIds.length > 0 && selectedPaymentIds.length === allIds.length) {
       setSelectedPaymentIds([]);
     } else {
       setSelectedPaymentIds(allIds);
@@ -253,6 +279,13 @@ export default function AdminDashboard() {
       description: 'Verify and record accounting & settlement consistency',
       icon: Scale,
     },
+    {
+      id: 'accounts',
+      label: 'Customers & Merchants',
+      description: 'Monitor registered customer wallets and merchant payable accounts',
+      icon: Users,
+      badge: accountsData.customers.length + accountsData.merchants.length,
+    },
   ];
 
   const filteredPayments = allPayments.filter((p) => {
@@ -280,9 +313,31 @@ export default function AdminDashboard() {
     );
   });
 
-  const selectedTotal = eligibleData.eligible_payments
+  const selectedTotal = merchantEligiblePayments
     .filter((p) => selectedPaymentIds.includes(p.id))
     .reduce((sum, p) => sum + Number(p.amount), 0);
+
+  const filteredCustomers = accountsData.customers.filter((c) => {
+    const matchesStatus = !accountStatusFilter || c.status === accountStatusFilter;
+    const q = accountSearch.trim().toLowerCase();
+    const matchesQuery =
+      !q ||
+      c.username.toLowerCase().includes(q) ||
+      c.full_name.toLowerCase().includes(q) ||
+      (c.phone || '').toLowerCase().includes(q);
+    return matchesStatus && matchesQuery;
+  });
+
+  const filteredMerchants = accountsData.merchants.filter((m) => {
+    const matchesStatus = !accountStatusFilter || m.status === accountStatusFilter;
+    const q = accountSearch.trim().toLowerCase();
+    const matchesQuery =
+      !q ||
+      m.merchant_name.toLowerCase().includes(q) ||
+      m.merchant_id.toLowerCase().includes(q) ||
+      m.username.toLowerCase().includes(q);
+    return matchesStatus && matchesQuery;
+  });
 
   function renderPendingTable() {
     if (pendingPayments.length === 0) {
@@ -397,6 +452,7 @@ export default function AdminDashboard() {
       message:
         'This creates a SETTLEMENT_SIMULATED_ONLY batch in PostgreSQL. No real bank transfer will be performed.',
       details: [
+        { label: 'Merchant', value: selectedSettlementMerchant || '—' },
         { label: 'Selected Transactions', value: String(selectedPaymentIds.length) },
         { label: 'Total Settlement Amount', value: formatMoney(selectedTotal) },
         { label: 'Batch Status', value: 'SETTLEMENT_SIMULATED_ONLY' },
@@ -432,6 +488,23 @@ export default function AdminDashboard() {
         <>
           {activeTab === 'dashboard' && stats && (
             <>
+              <div className="hero-banner">
+                <div>
+                  <div className="hero-banner-kicker">Operations &amp; Clearing Console</div>
+                  <h2 className="hero-banner-title">Platform Settlement &amp; Ledger Overview</h2>
+                  <p className="hero-banner-meta">
+                    {stats.total_customers} Customer(s) · {stats.total_merchants} Merchant(s) ·{' '}
+                    {stats.pending_count} Pending Approval(s)
+                  </p>
+                </div>
+                <div className="hero-balance-box">
+                  <div className="hero-balance-label">Total Payment Volume</div>
+                  <div className="hero-balance-value tabular-nums">
+                    {formatMoney(stats.total_payment_volume)}
+                  </div>
+                </div>
+              </div>
+
               <div className="stats-grid">
                 <StatCard
                   label="Total Customers"
@@ -440,6 +513,7 @@ export default function AdminDashboard() {
                   icon={Users}
                   iconBg="#eff6ff"
                   iconColor="#2563eb"
+                  accent="blue"
                 />
                 <StatCard
                   label="Total Merchants"
@@ -448,6 +522,7 @@ export default function AdminDashboard() {
                   icon={Store}
                   iconBg="#ecfdf5"
                   iconColor="#059669"
+                  accent="green"
                 />
                 <StatCard
                   label="Total Transactions"
@@ -456,6 +531,7 @@ export default function AdminDashboard() {
                   icon={CreditCard}
                   iconBg="#eef2ff"
                   iconColor="#4f46e5"
+                  accent="indigo"
                 />
                 <StatCard
                   label="Ledger Status"
@@ -464,6 +540,7 @@ export default function AdminDashboard() {
                   icon={Scale}
                   iconBg={stats.is_ledger_balanced ? '#ecfdf5' : '#fef2f2'}
                   iconColor={stats.is_ledger_balanced ? '#059669' : '#dc2626'}
+                  accent={stats.is_ledger_balanced ? 'green' : 'rose'}
                 />
               </div>
 
@@ -475,6 +552,7 @@ export default function AdminDashboard() {
                   icon={CheckCircle2}
                   iconBg="#ecfdf5"
                   iconColor="#059669"
+                  accent="green"
                 />
                 <StatCard
                   label="Pending Transactions"
@@ -483,6 +561,7 @@ export default function AdminDashboard() {
                   icon={Clock}
                   iconBg="#fffbeb"
                   iconColor="#d97706"
+                  accent="amber"
                 />
                 <StatCard
                   label="Failed Transactions"
@@ -491,6 +570,7 @@ export default function AdminDashboard() {
                   icon={AlertCircle}
                   iconBg="#fef2f2"
                   iconColor="#dc2626"
+                  accent="rose"
                 />
                 <StatCard
                   label="Settlement Summary"
@@ -499,8 +579,58 @@ export default function AdminDashboard() {
                   icon={Landmark}
                   iconBg="#eff6ff"
                   iconColor="#2563eb"
+                  accent="blue"
                 />
               </div>
+
+              {stats.total_transactions > 0 && (
+                <div className="panel-card">
+                  <div className="panel-header">
+                    <div>
+                      <h2 className="panel-title">Transaction Lifecycle Distribution</h2>
+                      <p className="panel-subtitle">
+                        Live split across LEDGER_POSTED, PROVIDER_PENDING, and FAILED payments
+                      </p>
+                    </div>
+                    <span className="badge badge-neutral tabular-nums">
+                      {stats.total_transactions} Total
+                    </span>
+                  </div>
+                  <div className="panel-body">
+                    <div className="mix-bar">
+                      <div
+                        className="mix-seg-success"
+                        style={{ width: `${(stats.posted_count / stats.total_transactions) * 100}%` }}
+                        title={`Posted: ${stats.posted_count}`}
+                      />
+                      <div
+                        className="mix-seg-pending"
+                        style={{ width: `${(stats.pending_count / stats.total_transactions) * 100}%` }}
+                        title={`Pending: ${stats.pending_count}`}
+                      />
+                      <div
+                        className="mix-seg-failed"
+                        style={{ width: `${(stats.failed_count / stats.total_transactions) * 100}%` }}
+                        title={`Failed: ${stats.failed_count}`}
+                      />
+                    </div>
+                    <div className="mix-legend">
+                      <span>
+                        <span className="mix-dot" style={{ background: '#059669' }} />
+                        LEDGER_POSTED ({stats.posted_count})
+                      </span>
+                      <span>
+                        <span className="mix-dot" style={{ background: '#d97706' }} />
+                        PROVIDER_PENDING ({stats.pending_count})
+                      </span>
+                      <span>
+                        <span className="mix-dot" style={{ background: '#dc2626' }} />
+                        FAILED ({stats.failed_count})
+                      </span>
+                    </div>
+                  </div>
+                </div>
+              )}
 
               <div className="panel-card">
                 <div className="panel-header">
@@ -719,26 +849,46 @@ export default function AdminDashboard() {
                   <div>
                     <h2 className="panel-title">Create Simulated Settlement Batch</h2>
                     <p className="panel-subtitle">
-                      Only unsettled LEDGER_POSTED payments are eligible. Status is always SETTLEMENT_SIMULATED_ONLY (no bank transfer).
+                      Select one merchant at a time. Only unsettled LEDGER_POSTED payments for that merchant are eligible (SETTLEMENT_SIMULATED_ONLY).
                     </p>
                   </div>
-                  {eligibleData.eligible_payments.length > 0 && (
-                    <button
-                      type="button"
-                      className="btn btn-outline btn-sm"
-                      onClick={toggleSelectAllEligible}
+                  <div className="filter-bar">
+                    <select
+                      aria-label="Select merchant for settlement batch"
+                      className="form-control"
+                      style={{ width: 250 }}
+                      value={selectedSettlementMerchant}
+                      onChange={(e) => handleSettlementMerchantChange(e.target.value)}
                     >
-                      {selectedPaymentIds.length === eligibleData.eligible_payments.length
-                        ? 'Deselect All'
-                        : 'Select All Eligible'}
-                    </button>
-                  )}
+                      {(eligibleData.merchants || []).map((m) => {
+                        const count = eligibleData.eligible_payments.filter(
+                          (p) => p.merchant_id === m.merchant_id
+                        ).length;
+                        return (
+                          <option key={m.merchant_id} value={m.merchant_id}>
+                            {m.business_name} ({m.merchant_id}) — {count} eligible
+                          </option>
+                        );
+                      })}
+                    </select>
+                    {merchantEligiblePayments.length > 0 && (
+                      <button
+                        type="button"
+                        className="btn btn-outline btn-sm"
+                        onClick={toggleSelectAllEligible}
+                      >
+                        {selectedPaymentIds.length === merchantEligiblePayments.length
+                          ? 'Deselect All'
+                          : 'Select All Eligible'}
+                      </button>
+                    )}
+                  </div>
                 </div>
 
-                {eligibleData.eligible_payments.length === 0 ? (
+                {merchantEligiblePayments.length === 0 ? (
                   <EmptyState
-                    title="No unsettled LEDGER_POSTED payments"
-                    description="Approve pending payments first, or check existing settlement batches below."
+                    title="No unsettled LEDGER_POSTED payments for this merchant"
+                    description="Approve pending payments or switch merchants above."
                     icon={Landmark}
                   />
                 ) : (
@@ -757,7 +907,7 @@ export default function AdminDashboard() {
                           </tr>
                         </thead>
                         <tbody>
-                          {eligibleData.eligible_payments.map((p) => {
+                          {merchantEligiblePayments.map((p) => {
                             const { date } = formatDateParts(p.created_at);
                             const checked = selectedPaymentIds.includes(p.id);
                             return (
@@ -1064,6 +1214,149 @@ export default function AdminDashboard() {
                   </div>
                 )}
               </div>
+            </>
+          )}
+
+          {activeTab === 'accounts' && (
+            <>
+              <div className="panel-card">
+                <div className="panel-header">
+                  <div>
+                    <h2 className="panel-title">Accounts Monitoring</h2>
+                    <p className="panel-subtitle">
+                      Search and inspect registered customers and merchants in PostgreSQL
+                    </p>
+                  </div>
+                  <div className="filter-bar">
+                    <div className="search-input-wrap">
+                      <Search size={15} />
+                      <input
+                        type="text"
+                        className="form-control"
+                        placeholder="Search username, phone, merchant ID..."
+                        value={accountSearch}
+                        onChange={(e) => setAccountSearch(e.target.value)}
+                      />
+                    </div>
+                    <select
+                      aria-label="Filter account type"
+                      className="form-control"
+                      style={{ width: 170 }}
+                      value={accountTypeFilter}
+                      onChange={(e) => setAccountTypeFilter(e.target.value)}
+                    >
+                      <option value="ALL">Customers &amp; Merchants</option>
+                      <option value="CUSTOMERS">Customers Only</option>
+                      <option value="MERCHANTS">Merchants Only</option>
+                    </select>
+                    <select
+                      aria-label="Filter account status"
+                      className="form-control"
+                      style={{ width: 150 }}
+                      value={accountStatusFilter}
+                      onChange={(e) => setAccountStatusFilter(e.target.value)}
+                    >
+                      <option value="">All Statuses</option>
+                      <option value="ACTIVE">ACTIVE</option>
+                      <option value="INACTIVE">INACTIVE</option>
+                    </select>
+                  </div>
+                </div>
+              </div>
+
+              {(accountTypeFilter === 'ALL' || accountTypeFilter === 'CUSTOMERS') && (
+                <div className="panel-card">
+                  <div className="panel-header">
+                    <div>
+                      <h2 className="panel-title">Customers ({filteredCustomers.length})</h2>
+                      <p className="panel-subtitle">Registered customer accounts and wallet balances</p>
+                    </div>
+                  </div>
+                  {filteredCustomers.length === 0 ? (
+                    <EmptyState
+                      title="No matching customer accounts"
+                      description="Try adjusting your search or status filter."
+                      icon={Users}
+                    />
+                  ) : (
+                    <div className="table-wrap">
+                      <table className="data-table">
+                        <thead>
+                          <tr>
+                            <th>Customer Username</th>
+                            <th>Full Name</th>
+                            <th>Mobile Number</th>
+                            <th>Wallet Balance</th>
+                            <th>Account Status</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {filteredCustomers.map((c) => (
+                            <tr key={c.id}>
+                              <td className="mono">{c.username}</td>
+                              <td style={{ fontWeight: 600 }}>{c.full_name}</td>
+                              <td className="mono">{c.phone}</td>
+                              <td className="tabular-nums" style={{ fontWeight: 700 }}>
+                                {formatMoney(c.wallet_balance, c.currency)}
+                              </td>
+                              <td>
+                                <StatusBadge status={c.status} />
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {(accountTypeFilter === 'ALL' || accountTypeFilter === 'MERCHANTS') && (
+                <div className="panel-card">
+                  <div className="panel-header">
+                    <div>
+                      <h2 className="panel-title">Merchants ({filteredMerchants.length})</h2>
+                      <p className="panel-subtitle">Registered merchant accounts and payable balances</p>
+                    </div>
+                  </div>
+                  {filteredMerchants.length === 0 ? (
+                    <EmptyState
+                      title="No matching merchant accounts"
+                      description="Try adjusting your search or status filter."
+                      icon={Store}
+                    />
+                  ) : (
+                    <div className="table-wrap">
+                      <table className="data-table">
+                        <thead>
+                          <tr>
+                            <th>Merchant Name</th>
+                            <th>Merchant ID</th>
+                            <th>Username</th>
+                            <th>Payable Balance</th>
+                            <th>Account Status</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {filteredMerchants.map((m) => (
+                            <tr key={m.id}>
+                              <td style={{ fontWeight: 600 }}>{m.merchant_name}</td>
+                              <td className="mono">{m.merchant_id}</td>
+                              <td className="mono">{m.username}</td>
+                              <td className="tabular-nums" style={{ fontWeight: 700, color: '#059669' }}>
+                                {formatMoney(m.payable_balance, m.currency)}
+                              </td>
+                              <td>
+                                <StatusBadge status={m.status} />
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
+                </div>
+              )}
             </>
           )}
         </>

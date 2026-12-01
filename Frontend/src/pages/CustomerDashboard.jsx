@@ -8,7 +8,6 @@ import {
   Loader2,
   Search,
   Send,
-  UserCheck,
   Utensils,
   Wallet,
 } from 'lucide-react';
@@ -192,8 +191,8 @@ export default function CustomerDashboard() {
                 <tr key={p.id}>
                   <td className="mono">{p.reference}</td>
                   <td>
-                    <span className="inline-actions" style={{ gap: 6 }}>
-                      {p.category === 'FOOD' ? <Utensils size={15} /> : <Droplets size={15} />}
+                    <span className={`cat-pill ${p.category === 'FOOD' ? 'food' : 'water'}`}>
+                      {p.category === 'FOOD' ? <Utensils size={14} /> : <Droplets size={14} />}
                       {p.category}
                     </span>
                   </td>
@@ -241,19 +240,20 @@ export default function CustomerDashboard() {
         </div>
       ) : (
         <>
-          <div className="panel-card" style={{ marginBottom: 20 }}>
-            <div className="panel-header">
-              <div className="inline-actions">
-                <UserCheck size={20} color="#2563eb" />
-                <div>
-                  <h2 className="panel-title">{wallet?.full_name || wallet?.username}</h2>
-                  <p className="panel-subtitle">
-                    Mobile: <span className="mono">{wallet?.phone || '—'}</span> · Wallet ID:{' '}
-                    <span className="mono">WAL-{String(wallet?.id || 0).padStart(4, '0')}</span>
-                  </p>
-                </div>
+          <div className="hero-banner">
+            <div>
+              <div className="hero-banner-kicker">Customer Wallet Account</div>
+              <h2 className="hero-banner-title">{wallet?.full_name || wallet?.username}</h2>
+              <p className="hero-banner-meta">
+                Mobile: <span className="mono">{wallet?.phone || '—'}</span> · Wallet ID:{' '}
+                <span className="mono">WAL-{String(wallet?.id || 0).padStart(4, '0')}</span>
+              </p>
+            </div>
+            <div className="hero-balance-box">
+              <div className="hero-balance-label">Available Balance</div>
+              <div className="hero-balance-value tabular-nums">
+                {formatMoney(wallet?.balance, currency)}
               </div>
-              <span className="badge badge-info">CUSTOMER ACCOUNT</span>
             </div>
           </div>
 
@@ -265,6 +265,7 @@ export default function CustomerDashboard() {
               icon={Wallet}
               iconBg="#eff6ff"
               iconColor="#2563eb"
+              accent="blue"
             />
             <StatCard
               label="Total Transactions"
@@ -273,6 +274,7 @@ export default function CustomerDashboard() {
               icon={History}
               iconBg="#eef2ff"
               iconColor="#4f46e5"
+              accent="indigo"
             />
             <StatCard
               label="Successful Payments"
@@ -281,6 +283,7 @@ export default function CustomerDashboard() {
               icon={CheckCircle2}
               iconBg="#ecfdf5"
               iconColor="#059669"
+              accent="green"
             />
             <StatCard
               label="Pending Payments"
@@ -289,6 +292,7 @@ export default function CustomerDashboard() {
               icon={Clock}
               iconBg="#fffbeb"
               iconColor="#d97706"
+              accent="amber"
             />
           </div>
 

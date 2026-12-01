@@ -9,7 +9,6 @@ import {
   Radio,
   Receipt,
   Search,
-  Store,
   Utensils,
   Wallet,
 } from 'lucide-react';
@@ -136,8 +135,8 @@ export default function MerchantDashboard() {
                   <td className="mono">{p.reference}</td>
                   <td>{p.customer_phone || p.customer_name}</td>
                   <td>
-                    <span className="inline-actions" style={{ gap: 6 }}>
-                      {p.category === 'FOOD' ? <Utensils size={15} /> : <Droplets size={15} />}
+                    <span className={`cat-pill ${p.category === 'FOOD' ? 'food' : 'water'}`}>
+                      {p.category === 'FOOD' ? <Utensils size={14} /> : <Droplets size={14} />}
                       {p.category}
                     </span>
                   </td>
@@ -258,23 +257,32 @@ export default function MerchantDashboard() {
         </div>
       ) : (
         <>
-          <div className="panel-card" style={{ marginBottom: 20 }}>
-            <div className="panel-header">
-              <div className="inline-actions">
-                <Store size={20} color="#2563eb" />
-                <div>
-                  <h2 className="panel-title">{merchant.business_name}</h2>
-                  <p className="panel-subtitle">
-                    Merchant ID: <span className="mono">{merchant.merchant_id}</span>
-                  </p>
-                </div>
-              </div>
-              <div className="inline-actions">
+          <div className="hero-banner">
+            <div>
+              <div className="hero-banner-kicker">Merchant Account &amp; POS</div>
+              <h2 className="hero-banner-title">{merchant.business_name}</h2>
+              <div className="hero-banner-meta inline-actions" style={{ marginTop: 8 }}>
+                <span>
+                  Merchant ID: <span className="mono">{merchant.merchant_id}</span>
+                </span>
                 <StatusBadge status={merchant.pos_status || 'ACTIVE'} />
-                <span className="badge badge-neutral">
+                <span
+                  className="badge"
+                  style={{
+                    background: 'rgba(255,255,255,0.12)',
+                    color: '#e2e8f0',
+                    borderColor: 'rgba(255,255,255,0.18)',
+                  }}
+                >
                   <Radio size={12} />
                   Auto-sync: 5s
                 </span>
+              </div>
+            </div>
+            <div className="hero-balance-box">
+              <div className="hero-balance-label">Total Payable Balance</div>
+              <div className="hero-balance-value tabular-nums">
+                {formatMoney(merchant.payable_balance)}
               </div>
             </div>
           </div>
@@ -287,6 +295,7 @@ export default function MerchantDashboard() {
               icon={Wallet}
               iconBg="#ecfdf5"
               iconColor="#059669"
+              accent="green"
             />
             <StatCard
               label="Total Incoming Payments"
@@ -295,6 +304,7 @@ export default function MerchantDashboard() {
               icon={Receipt}
               iconBg="#eff6ff"
               iconColor="#2563eb"
+              accent="blue"
             />
             <StatCard
               label="Pending Payments"
@@ -303,6 +313,7 @@ export default function MerchantDashboard() {
               icon={Clock}
               iconBg="#fffbeb"
               iconColor="#d97706"
+              accent="amber"
             />
             <StatCard
               label="Simulated Settled"
@@ -311,6 +322,7 @@ export default function MerchantDashboard() {
               icon={Landmark}
               iconBg="#eef2ff"
               iconColor="#4f46e5"
+              accent="indigo"
             />
           </div>
 

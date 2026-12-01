@@ -1,8 +1,18 @@
 import React from 'react';
 
-export default function StatCard({ label, value, subtitle, icon: Icon, iconBg = '#eff6ff', iconColor = '#2563eb' }) {
+export default function StatCard({
+  label,
+  value,
+  subtitle,
+  icon: Icon,
+  iconBg = '#eff6ff',
+  iconColor = '#2563eb',
+  accent = '',
+}) {
+  const accentClass = accent ? `accent-${accent}` : '';
+
   return (
-    <div className="stat-card">
+    <div className={`stat-card ${accentClass}`}>
       <div>
         <div className="stat-label">{label}</div>
         <div className="stat-value tabular-nums">{value}</div>

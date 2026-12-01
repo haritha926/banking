@@ -1,5 +1,6 @@
 from decimal import Decimal
 
+from django.core.cache import cache
 from django.core.management import call_command
 from django.test import TestCase
 from rest_framework.test import APIClient
@@ -12,6 +13,7 @@ from wallet.models import Wallet
 
 class PaymentWorkflowTests(TestCase):
     def setUp(self):
+        cache.clear()
         call_command('seed_demo_data')
         self.customer_client = APIClient()
         self.merchant_client = APIClient()
@@ -119,3 +121,37 @@ class PaymentWorkflowTests(TestCase):
         }, format='json')
         self.assertEqual(res.status_code, 400)
         self.assertEqual(Payment.objects.count(), 0)
+
+    def test_two_pending_payments_exceeding_wallet_balance(self):
+        # Wallet starts at 500.00 LRD; two pending 300.00 payments pass initiation
+        p1_res = self.customer_client.post('/api/customer/payments/', {
+            'category': 'FOOD',
+            'amount': '300.00',
+        }, format='json')
+        p2_res = self.customer_client.post('/api/customer/payments/', {
+            'category': 'WATER',
+            'amount': '300.00',
+        }, format='json')
+        self.assertEqual(p1_res.status_code, 201)
+        self.assertEqual(p2_res.status_code, 201)
+
+        p1_id = p1_res.data['payment']['id']
+        p2_id = p2_res.data['payment']['id']
+
+        # Approving first reduces wallet to 200.00 LRD
+        ok1 = self.admin_client.post(f'/api/operations/payments/{p1_id}/process/', {
+            'outcome': 'SUCCESS',
+        }, format='json')
+        self.assertEqual(ok1.status_code, 200)
+
+        # Approving second (300.00 > 200.00) must fail cleanly without overdraft
+        overdraft = self.admin_client.post(f'/api/operations/payments/{p2_id}/process/', {
+            'outcome': 'SUCCESS',
+        }, format='json')
+        self.assertEqual(overdraft.status_code, 400)
+
+        wallet = Wallet.objects.get(user__username='+231770000001')
+        merchant = Merchant.objects.get(merchant_id='mer_demo_001')
+        self.assertEqual(wallet.balance, Decimal('200.00'))
+        self.assertEqual(merchant.payable_balance, Decimal('300.00'))
+        self.assertEqual(Payment.objects.get(pk=p2_id).status, Payment.STATUS_PROVIDER_PENDING)

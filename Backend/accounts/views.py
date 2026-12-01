@@ -2,15 +2,52 @@ from rest_framework import status
 from rest_framework.authtoken.models import Token
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
+from rest_framework.throttling import AnonRateThrottle
 from rest_framework.views import APIView
 
-from .serializers import LoginSerializer, serialize_user_summary
+from .serializers import LoginSerializer, RegisterSerializer, serialize_user_summary
+
+
+class LoginRateThrottle(AnonRateThrottle):
+    scope = 'auth_login'
+
+
+class RegisterRateThrottle(AnonRateThrottle):
+    scope = 'auth_register'
+
+
+class RegisterView(APIView):
+    """Registers a new Customer or Merchant account and returns an API token."""
+
+    permission_classes = [AllowAny]
+    throttle_classes = [RegisterRateThrottle]
+
+    def post(self, request):
+        data = request.data.copy()
+        if isinstance(data.get('account_type'), str):
+            data['account_type'] = data['account_type'].strip().upper()
+
+        serializer = RegisterSerializer(data=data)
+        serializer.is_valid(raise_exception=True)
+
+        user = serializer.save()
+        token, _ = Token.objects.get_or_create(user=user)
+
+        return Response(
+            {
+                'message': 'Account created successfully.',
+                'token': token.key,
+                'user': serialize_user_summary(user),
+            },
+            status=status.HTTP_201_CREATED,
+        )
 
 
 class LoginView(APIView):
     """Authenticates a Customer, Merchant, or Admin and returns an API token."""
 
     permission_classes = [AllowAny]
+    throttle_classes = [LoginRateThrottle]
 
     def post(self, request):
         data = request.data.copy()

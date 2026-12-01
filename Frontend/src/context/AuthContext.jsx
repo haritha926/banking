@@ -43,6 +43,11 @@ export function AuthProvider({ children }) {
     };
   }, []);
 
+  async function register(payload) {
+    const res = await authApi.register(payload);
+    return res.data;
+  }
+
   async function login({ portal, identifier, password }) {
     const res = await authApi.login({ portal, identifier, password });
     const { token: newToken, user: loggedUser } = res.data;
@@ -71,6 +76,7 @@ export function AuthProvider({ children }) {
         token,
         loading,
         isAuthenticated: Boolean(user && token),
+        register,
         login,
         logout,
       }}

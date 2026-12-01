@@ -347,7 +347,7 @@ npm.cmd run build
 | **Merchant** | `mer_demo_001` | `1234` | `/merchant/dashboard` | `0.00 LRD` Payable |
 | **Admin / Operations** | `admin` | `admin123` | `/admin/dashboard` | N/A |
 
-All passwords and PINs are hashed with Django's `set_password()` in PostgreSQL. On the Login page, you can switch between the **Customer**, **Merchant**, and **Admin** tabs and click **Auto-fill** to populate the demo credentials.
+All passwords and PINs are stored securely in PostgreSQL using Django's `set_password()` hashing, and all login requests are verified against the database by the backend API.
 
 ---
 
@@ -363,6 +363,7 @@ Authorization: Token <your-token>
 | Method | Endpoint | Access | Description |
 | --- | --- | --- | --- |
 | `GET` | `/` and `/api/` | Public | API health check message |
+| `POST` | `/api/auth/register/` | Public | Register a new `CUSTOMER` (creates `Wallet` with `500.00 LRD` simulated starter balance) or `MERCHANT` account in PostgreSQL |
 | `POST` | `/api/auth/login/` | Public | Authenticate by `portal` (`CUSTOMER`/`MERCHANT`/`ADMIN`), `identifier`, and `password`; returns DRF token & user summary |
 | `POST` | `/api/auth/logout/` | Authenticated | Deletes the caller's current DRF auth token |
 | `GET` | `/api/auth/me/` | Authenticated | Returns server-verified user profile and role |
@@ -383,6 +384,7 @@ Authorization: Token <your-token>
 | Method | Endpoint | Access | Description |
 | --- | --- | --- | --- |
 | `GET` | `/api/operations/dashboard/` | Admin only | Returns customer/merchant/transaction counts, volumes, wallet/payable totals, settlement totals, and ledger balance status |
+| `GET` | `/api/operations/accounts/` | Admin only | Lists all registered customers (username, phone, wallet balance, status) and merchants (name, merchant ID, payable balance, status) |
 | `GET` | `/api/operations/payments/` | Admin only | Lists all payments; supports optional `?status=PROVIDER_PENDING|LEDGER_POSTED|FAILED` query filter |
 | `POST` | `/api/operations/payments/<payment_id>/process/` | Admin only | Simulates payment outcome (`{ "outcome": "SUCCESS" | "FAILED", "failure_reason": "..." }`) atomically |
 | `GET` | `/api/operations/ledger/` | Admin only | Lists all `LedgerEntry` rows with debit/credit totals and `is_balanced` flag |
@@ -403,7 +405,7 @@ Authorization: Token <your-token>
 
 ### Known Limitations
 - **Simulated Payouts Only:** Settlement batches strictly remain `SETTLEMENT_SIMULATED_ONLY`; no external banking APIs or payment gateways are integrated.
-- **No Self-Service Registration or Top-Up UI:** Only the seeded demo Customer, Merchant, and Admin accounts (plus users created via Django Admin) exist; there is no public signup or wallet top-up endpoint/screen.
+- **Admin Provisioning & Wallet Top-Up UI:** Customers and Merchants can register via `/api/auth/register/` (and the Sign Up tab on the Login page), while Admin accounts are provisioned internally (`seed_demo_data` or `createsuperuser`) for security; there is no separate wallet top-up endpoint/screen.
 - **Single Seeded Currency:** The demo wallet uses `LRD` without multi-currency conversion.
 - **Token Lifecycle:** Uses standard DRF `TokenAuthentication` (tokens persist until explicit logout rather than expiring/refreshing via JWT).
 - **Production Serving:** `requirements.txt` contains development dependencies; for cloud deployment (e.g., Render/Railway), install a WSGI server such as `gunicorn` (and `whitenoise` if serving static files from Django) and configure production environment variables (`DEBUG=False`, strong `SECRET_KEY`, `ALLOWED_HOSTS`, `CORS_ALLOWED_ORIGINS`).

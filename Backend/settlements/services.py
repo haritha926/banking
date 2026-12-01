@@ -34,6 +34,10 @@ def create_settlement_batch(*, admin_user, merchant_id=None, payment_ids=None, n
         if not isinstance(payment_ids, list) or len(payment_ids) == 0:
             raise SettlementError('Please select at least one eligible payment to settle.')
 
+        for raw_id in payment_ids:
+            if isinstance(raw_id, bool) or not isinstance(raw_id, int) or raw_id <= 0:
+                raise SettlementError('Invalid payment ID provided. Payment IDs must be positive integers.')
+
         unique_ids = list(dict.fromkeys(payment_ids))
         locked_payments = list(
             Payment.objects.select_for_update()

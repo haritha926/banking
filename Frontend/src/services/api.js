@@ -52,6 +52,7 @@ export function extractApiError(error, fallback = 'Something went wrong. Please 
 }
 
 export const authApi = {
+  register: (payload) => api.post('/auth/register/', payload),
   login: (payload) => api.post('/auth/login/', payload),
   logout: () => api.post('/auth/logout/'),
   getMe: () => api.get('/auth/me/'),
@@ -69,6 +70,7 @@ export const merchantApi = {
 
 export const adminApi = {
   getDashboard: () => api.get('/operations/dashboard/'),
+  getAccounts: () => api.get('/operations/accounts/'),
   getPayments: (statusFilter = '') =>
     api.get('/operations/payments/', {
       params: statusFilter ? { status: statusFilter } : {},

@@ -359,3 +359,58 @@ class AdminReconciliationView(APIView):
             },
             status=status.HTTP_201_CREATED,
         )
+
+
+class AdminAccountsListView(APIView):
+    """Lists all Customer and Merchant accounts with balances and status for Admin."""
+
+    permission_classes = [IsAdminRole]
+
+    def get(self, request):
+        customer_profiles = (
+            UserProfile.objects.filter(role='CUSTOMER')
+            .select_related('user', 'user__wallet')
+            .order_by('-created_at')
+        )
+        customers = []
+        for profile in customer_profiles:
+            user = profile.user
+            wallet = getattr(user, 'wallet', None)
+            full_name = f'{user.first_name} {user.last_name}'.strip() or user.username
+            customers.append({
+                'id': user.id,
+                'username': user.username,
+                'full_name': full_name,
+                'phone': profile.phone or '—',
+                'wallet_id': wallet.id if wallet else None,
+                'wallet_balance': f'{wallet.balance:.2f}' if wallet else '0.00',
+                'currency': wallet.currency if wallet else 'LRD',
+                'status': 'ACTIVE' if user.is_active else 'INACTIVE',
+                'created_at': profile.created_at,
+            })
+
+        merchant_records = (
+            Merchant.objects.select_related('user')
+            .order_by('-created_at')
+        )
+        merchants = []
+        for merchant in merchant_records:
+            user = merchant.user
+            merchants.append({
+                'id': merchant.id,
+                'merchant_id': merchant.merchant_id,
+                'merchant_name': merchant.business_name,
+                'username': user.username,
+                'payable_balance': f'{merchant.payable_balance:.2f}',
+                'currency': 'LRD',
+                'status': 'ACTIVE' if user.is_active else 'INACTIVE',
+                'created_at': merchant.created_at,
+            })
+
+        return Response(
+            {
+                'customers': customers,
+                'merchants': merchants,
+            },
+            status=status.HTTP_200_OK,
+        )

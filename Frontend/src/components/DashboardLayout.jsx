@@ -16,6 +16,13 @@ export default function DashboardLayout({
   const [sidebarOpen, setSidebarOpen] = useState(false);
 
   const activeNav = navItems.find((item) => item.id === activeTab) || navItems[0];
+  const displayName = user?.full_name || user?.username || 'User';
+  const initials = displayName
+    .split(/\s+/)
+    .filter(Boolean)
+    .slice(0, 2)
+    .map((part) => part[0]?.toUpperCase() || '')
+    .join('') || 'U';
 
   function handleSelectTab(tabId) {
     onTabChange(tabId);
@@ -80,9 +87,12 @@ export default function DashboardLayout({
 
         <div className="sidebar-footer">
           <div className="user-chip">
-            <div className="user-chip-name">{user?.full_name || user?.username}</div>
-            <div className="user-chip-meta">
-              {user?.role} · {user?.phone || user?.merchant_id || user?.username}
+            <div className="user-avatar">{initials}</div>
+            <div style={{ minWidth: 0 }}>
+              <div className="user-chip-name">{displayName}</div>
+              <div className="user-chip-meta">
+                {user?.role} · {user?.phone || user?.merchant_id || user?.username}
+              </div>
             </div>
           </div>
           <button
