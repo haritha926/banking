@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { BookOpen, Landmark, Loader2, Lock, ShieldCheck, Store, User, UserPlus, Wallet } from 'lucide-react';
+import { BookOpen, Eye, EyeOff, Landmark, Loader2, Lock, ShieldCheck, Store, User, UserPlus, Wallet } from 'lucide-react';
 import AlertBanner from '../components/AlertBanner';
 import { useAuth } from '../context/useAuth';
 import { extractApiError } from '../services/api';
@@ -53,6 +53,9 @@ export default function Login() {
   const [confirmPin, setConfirmPin] = useState('');
 
   const [submitting, setSubmitting] = useState(false);
+  const [showPassword, setShowPassword] = useState(false);
+  const [showSignupPin, setShowSignupPin] = useState(false);
+  const [showConfirmPin, setShowConfirmPin] = useState(false);
   const [error, setError] = useState('');
   const [successMsg, setSuccessMsg] = useState('');
 
@@ -66,6 +69,9 @@ export default function Login() {
 
   function handleModeSwitch(nextMode) {
     setMode(nextMode);
+    setShowPassword(false);
+    setShowSignupPin(false);
+    setShowConfirmPin(false);
     setError('');
     setSuccessMsg('');
     if (nextMode === 'signup' && portal === 'ADMIN') {
@@ -77,6 +83,9 @@ export default function Login() {
     setPortal(nextPortal);
     setIdentifier('');
     setPassword('');
+    setShowPassword(false);
+    setShowSignupPin(false);
+    setShowConfirmPin(false);
     setError('');
     setSuccessMsg('');
   }
@@ -286,16 +295,26 @@ export default function Login() {
               <label className="form-label" htmlFor="login-password">
                 {config.secretLabel}
               </label>
-              <input
-                id="login-password"
-                className="form-control"
-                type="password"
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                placeholder={config.secretPlaceholder}
-                autoComplete="current-password"
-                required
-              />
+              <div className="password-input-wrap">
+                <input
+                  id="login-password"
+                  className="form-control"
+                  type={showPassword ? 'text' : 'password'}
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  placeholder={config.secretPlaceholder}
+                  autoComplete="current-password"
+                  required
+                />
+                <button
+                  type="button"
+                  className="password-toggle-btn"
+                  onClick={() => setShowPassword((prev) => !prev)}
+                  aria-label={showPassword ? `Hide ${config.secretLabel}` : `Show ${config.secretLabel}`}
+                >
+                  {showPassword ? <EyeOff size={17} /> : <Eye size={17} />}
+                </button>
+              </div>
             </div>
 
             <button type="submit" className="btn btn-primary btn-block" disabled={submitting}>
@@ -382,32 +401,52 @@ export default function Login() {
               <label className="form-label" htmlFor="reg-pin">
                 Create PIN
               </label>
-              <input
-                id="reg-pin"
-                className="form-control"
-                type="password"
-                value={signupPin}
-                onChange={(e) => setSignupPin(e.target.value)}
-                placeholder="Minimum 4 characters"
-                minLength={4}
-                required
-              />
+              <div className="password-input-wrap">
+                <input
+                  id="reg-pin"
+                  className="form-control"
+                  type={showSignupPin ? 'text' : 'password'}
+                  value={signupPin}
+                  onChange={(e) => setSignupPin(e.target.value)}
+                  placeholder="Minimum 4 characters"
+                  minLength={4}
+                  required
+                />
+                <button
+                  type="button"
+                  className="password-toggle-btn"
+                  onClick={() => setShowSignupPin((prev) => !prev)}
+                  aria-label={showSignupPin ? 'Hide PIN' : 'Show PIN'}
+                >
+                  {showSignupPin ? <EyeOff size={17} /> : <Eye size={17} />}
+                </button>
+              </div>
             </div>
 
             <div className="form-group">
               <label className="form-label" htmlFor="reg-confirm-pin">
                 Confirm PIN
               </label>
-              <input
-                id="reg-confirm-pin"
-                className="form-control"
-                type="password"
-                value={confirmPin}
-                onChange={(e) => setConfirmPin(e.target.value)}
-                placeholder="Re-enter PIN"
-                minLength={4}
-                required
-              />
+              <div className="password-input-wrap">
+                <input
+                  id="reg-confirm-pin"
+                  className="form-control"
+                  type={showConfirmPin ? 'text' : 'password'}
+                  value={confirmPin}
+                  onChange={(e) => setConfirmPin(e.target.value)}
+                  placeholder="Re-enter PIN"
+                  minLength={4}
+                  required
+                />
+                <button
+                  type="button"
+                  className="password-toggle-btn"
+                  onClick={() => setShowConfirmPin((prev) => !prev)}
+                  aria-label={showConfirmPin ? 'Hide confirm PIN' : 'Show confirm PIN'}
+                >
+                  {showConfirmPin ? <EyeOff size={17} /> : <Eye size={17} />}
+                </button>
+              </div>
             </div>
 
             <button type="submit" className="btn btn-primary btn-block" disabled={submitting}>
