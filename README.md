@@ -1,177 +1,409 @@
 # Digital Wallet & Settlement Simulator
 
-A full-stack financial simulation platform built with **React (Vite)**, **Django REST Framework**, and **PostgreSQL**, implementing role-based portals, atomic payment processing, double-entry ledger accounting, simulated settlement batches, and automated reconciliation.
+A role-based, full-stack financial simulation platform built with **React**, **Vite**, **Django REST Framework**, and **PostgreSQL**. It demonstrates how customers initiate digital wallet payments, how operations administrators simulate payment clearing and double-entry ledger posting, and how merchants track payable balances and simulated settlement batches.
+
+> **Simulation Notice:** This project is an educational and assessment simulator. No real money, external payment gateways, or live bank transfers are executed.
 
 ---
 
-## Tech Stack
+## Table of Contents
 
-- **Frontend:** React 19, Vite, React Router DOM, Axios, Lucide React, CSS
-- **Backend:** Python, Django 6, Django REST Framework, django-cors-headers, psycopg
-- **Database:** PostgreSQL (`banking_db`)
+1. [Project Overview](#1-project-overview)
+2. [Technologies Used](#2-technologies-used)
+3. [Architecture & Folder Structure](#3-architecture--folder-structure)
+4. [Role-Based Portals](#4-role-based-portals)
+5. [Payment Processing Workflow](#5-payment-processing-workflow)
+6. [Double-Entry Ledger Design](#6-double-entry-ledger-design)
+7. [Settlement Simulation Workflow](#7-settlement-simulation-workflow)
+8. [Environment Variables Configuration](#8-environment-variables-configuration)
+9. [Backend Installation & Setup](#9-backend-installation--setup)
+10. [Frontend Installation & Setup](#10-frontend-installation--setup)
+11. [Running the Application Locally](#11-running-the-application-locally)
+12. [Demo Credentials](#12-demo-credentials)
+13. [API Endpoints Reference](#13-api-endpoints-reference)
+14. [Current Status & Known Limitations](#14-current-status--known-limitations)
 
 ---
 
-## Project Structure
+## 1. Project Overview
+
+The **Digital Wallet & Settlement Simulator** separates responsibilities across three dedicated portals backed by a single PostgreSQL database and REST API:
+
+- **Customers** log in with their mobile number and PIN, view their wallet balance (`LRD`), choose a registered merchant, and pay for **Food** or **Water**.
+- **Merchants** log in with their Merchant ID and PIN to monitor incoming payments (auto-refreshed every 5 seconds), track payable balances, and inspect settlement batch history.
+- **Administrators / Operations** log in to process pending payment callbacks (`SUCCESS` or `FAILED`), inspect balanced double-entry ledger records, group eligible transactions into simulated settlement batches, and run financial reconciliation checks.
+
+All role checks, balance updates, and duplicate-prevention locks are enforced on the **backend** inside atomic PostgreSQL transactions.
+
+---
+
+## 2. Technologies Used
+
+### Frontend
+- **React (`19.3.1`)** & **Vite (`8.4.0`)** — Single-page application and build tooling
+- **React Router DOM (`7.18.7`)** — Role-protected portal routing
+- **Axios (`1.21.1`)** — Centralized HTTP client with token authentication interceptors
+- **Lucide React (`1.85.0`)** — UI icons
+- **CSS** — Custom responsive banking dashboard theme (`Frontend/src/styles/theme.css`)
+
+### Backend & Database
+- **Python** & **Django (`6.1.3`)** — Web framework, ORM, and migrations
+- **Django REST Framework (`3.18.3`)** — REST APIs, serializers, and `TokenAuthentication`
+- **django-cors-headers (`4.9.0`)** — Cross-origin resource sharing for the React client
+- **PostgreSQL** (`psycopg 3.3.9` / `psycopg-binary`) — Relational database with `DecimalField` precision and database constraints
+
+---
+
+## 3. Architecture & Folder Structure
+
+### High-Level Architecture
+
+```text
+React + Vite Frontend (http://localhost:5173)
+  ├── AuthContext (Token stored in localStorage, verified via /api/auth/me/)
+  ├── ProtectedRoute (Redirects mismatched or unauthenticated users)
+  └── Axios API Client (Attaches Authorization: Token <key>)
+          │
+          ▼  HTTP / JSON (CORS enabled)
+Django REST Framework Backend (http://localhost:8000/api/)
+  ├── Role Permissions (IsCustomer, IsMerchant, IsAdminRole)
+  ├── Atomic Services (transaction.atomic + select_for_update row locks)
+  └── Modular Apps: accounts, wallet, payments, ledger, settlements
+          │
+          ▼  psycopg
+PostgreSQL Database (banking_db)
+```
+
+### Repository Folder Structure
 
 ```text
 banking/
-├── Backend/
-│   ├── accounts/          # UserProfile, Merchant, auth APIs, permissions, seed command
-│   ├── wallet/            # Customer Wallet model & API
-│   ├── payments/          # Payment model, customer payment APIs, atomic processing service
-│   ├── ledger/            # Double-entry LedgerEntry model & admin journal API
-│   ├── settlements/       # SettlementBatch, SettlementTransaction, operations & reconciliation APIs
-│   ├── config/            # Django settings & URL routing
-│   ├── .env.example       # Environment variable template (copy to .env)
-│   ├── requirements.txt   # Python dependencies
-│   └── manage.py
-├── Frontend/
-│   ├── src/
-│   │   ├── components/    # Reusable UI components & ProtectedRoute
-│   │   ├── context/       # AuthContext (server-verified session state)
-│   │   ├── pages/         # Login, CustomerDashboard, MerchantDashboard, AdminDashboard
-│   │   ├── services/      # Centralized Axios client & formatters
-│   │   └── styles/        # Banking UI theme stylesheet
-│   ├── .env.example       # Frontend API URL template
-│   └── package.json
 ├── .gitignore
-└── README.md
+├── README.md
+├── Backend/
+│   ├── .env.example              # Backend environment template
+│   ├── manage.py
+│   ├── requirements.txt          # Python dependencies
+│   ├── config/
+│   │   ├── settings.py           # DB, DRF TokenAuth, CORS, env loader
+│   │   ├── urls.py               # Root API routing
+│   │   ├── asgi.py
+│   │   └── wsgi.py
+│   ├── accounts/                 # UserProfile, Merchant, auth & merchant APIs
+│   │   ├── models.py             # UserProfile & Merchant models
+│   │   ├── permissions.py        # IsCustomer, IsMerchant, IsAdminRole
+│   │   ├── serializers.py        # Login validation & user summary
+│   │   ├── views.py              # LoginView, LogoutView, MeView
+│   │   ├── merchant_views.py     # MerchantOverviewView
+│   │   ├── urls.py               # /api/auth/*
+│   │   ├── merchant_urls.py      # /api/merchant/*
+│   │   ├── tests.py              # Auth unit tests
+│   │   └── management/commands/
+│   │       └── seed_demo_data.py # Seeds demo Customer, Merchant, Admin
+│   ├── wallet/                   # Customer wallet balance & summary
+│   │   ├── models.py             # Wallet (balance >= 0 constraint)
+│   │   ├── serializers.py
+│   │   ├── views.py              # CustomerWalletView
+│   │   └── urls.py               # /api/wallet/*
+│   ├── payments/                 # Payment initiation & atomic processing
+│   │   ├── models.py             # Payment (PROVIDER_PENDING / LEDGER_POSTED / FAILED)
+│   │   ├── serializers.py
+│   │   ├── services.py           # process_payment() atomic service
+│   │   ├── views.py              # CustomerPaymentListCreateView
+│   │   ├── urls.py               # /api/customer/payments/*
+│   │   └── tests.py              # Workflow & role-isolation tests
+│   ├── ledger/                   # Double-entry accounting journal
+│   │   ├── models.py             # LedgerEntry (DEBIT / CREDIT)
+│   │   ├── serializers.py
+│   │   └── views.py              # AdminLedgerListView
+│   └── settlements/              # Settlement batches & reconciliation
+│       ├── models.py             # SettlementBatch, SettlementTransaction, ReconciliationRecord
+│       ├── serializers.py
+│       ├── services.py           # create_settlement_batch() atomic service
+│       ├── views.py              # Admin dashboard, payments, settlements, reconciliation
+│       ├── urls.py               # /api/operations/*
+│       └── tests.py              # Settlement & reconciliation tests
+└── Frontend/
+    ├── .env.example              # Frontend environment template
+    ├── index.html
+    ├── package.json
+    ├── vite.config.js
+    └── src/
+        ├── App.jsx               # Router & role-guarded routes
+        ├── main.jsx
+        ├── index.css
+        ├── styles/
+        │   └── theme.css         # Responsive banking UI styles
+        ├── context/
+        │   ├── AuthContext.jsx   # Session state & /api/auth/me/ check
+        │   └── useAuth.js        # useAuth hook
+        ├── services/
+        │   ├── api.js            # Axios instance & endpoint helpers
+        │   └── formatters.js     # Currency, date/time & route helpers
+        ├── components/
+        │   ├── AlertBanner.jsx
+        │   ├── ConfirmModal.jsx
+        │   ├── DashboardLayout.jsx
+        │   ├── EmptyState.jsx
+        │   ├── ProtectedRoute.jsx
+        │   ├── StatCard.jsx
+        │   └── StatusBadge.jsx
+        └── pages/
+            ├── Login.jsx             # Common login with portal tabs
+            ├── CustomerDashboard.jsx # /customer/dashboard
+            ├── MerchantDashboard.jsx # /merchant/dashboard
+            └── AdminDashboard.jsx    # /admin/dashboard
 ```
 
 ---
 
-## Demo Credentials
+## 4. Role-Based Portals
 
-Seeded via `python manage.py seed_demo_data`:
+### A. Customer Portal (`/customer/dashboard`)
+- Displays customer name, mobile number, formatted Wallet ID (`WAL-0001`), available wallet balance, total transactions, successful payments, and pending payments.
+- Allows initiating **Food** or **Water** payments to a selected registered merchant with client-side and server-side amount/balance validation plus a confirmation modal.
+- Displays a searchable, filterable transaction history showing Transaction ID (`PAY-...`), category, merchant, amount, date, time, status, and failure notes.
 
-| Portal | Identifier | PIN / Password | Default Landing Route | Initial Balance |
+### B. Merchant Portal (`/merchant/dashboard`)
+- Displays merchant business name, Merchant ID, POS status (`ACTIVE`), total payable balance, total incoming payments, pending count, and simulated settlement totals.
+- Automatically polls `/api/merchant/overview/` every **5 seconds** so payments processed by Admin appear without manual page reloads.
+- Separates incoming `PROVIDER_PENDING` payments, full searchable payment history, and settlement batch history (showing batch references, amounts, and included transactions).
+- Only `LEDGER_POSTED` payments increase the merchant's `payable_balance`.
+
+### C. Admin / Operations Portal (`/admin/dashboard`)
+- **Dashboard:** Displays total customers, total merchants, total transactions, total payment volume, pending/posted/failed counts, merchant payables, settlement totals, and live ledger balance status (`BALANCED` / `UNBALANCED`).
+- **Pending Payments:** Lists `PROVIDER_PENDING` payments with confirmation modals to simulate **Success** (`LEDGER_POSTED`) or **Failed** (`FAILED`).
+- **All Payments:** Searchable and filterable by category (`FOOD`/`WATER`) and status.
+- **Ledger Inspector:** Displays immutable double-entry ledger rows with explicit **Debit Amount** and **Credit Amount** columns and debit/credit equality check.
+- **Settlements:** Lists eligible unsettled `LEDGER_POSTED` payments, creates `SETTLEMENT_SIMULATED_ONLY` batches, and displays batch history.
+- **Reconciliation:** Compares posted payments, ledger debits/credits, merchant payables, and settled/unsettled amounts (`MATCHED`, `BALANCED`, `SIMULATED_ONLY`), highlights mismatches if any exist, and persists audit snapshots (`ReconciliationRecord`).
+
+---
+
+## 5. Payment Processing Workflow
+
+1. **Payment Initiation (Customer):** Customer selects a merchant, chooses `FOOD` or `WATER`, enters a valid positive amount within their wallet balance, confirms in the modal, and submits `POST /api/customer/payments/`.
+2. **Pending State:** The backend creates a `Payment` record with status `PROVIDER_PENDING`. Neither the customer's `Wallet.balance` nor the merchant's `payable_balance` changes yet.
+3. **Operations Decision (Admin):** Admin reviews the pending payment and calls `POST /api/operations/payments/<payment_id>/process/` inside `transaction.atomic()` with `select_for_update()` row locking:
+   - **If `outcome = "SUCCESS"`:**
+     - Verifies the customer wallet has sufficient funds.
+     - Debits `Wallet.balance` and credits `Merchant.payable_balance`.
+     - Updates `Payment.status` to `LEDGER_POSTED`.
+     - Inserts two balanced `LedgerEntry` rows (`DEBIT` and `CREDIT`).
+   - **If `outcome = "FAILED"`:**
+     - Updates `Payment.status` to `FAILED` with an optional `failure_reason`.
+     - Leaves wallet and merchant balances untouched and creates zero ledger entries.
+4. **Duplicate Prevention:** Because `process_payment()` locks the `Payment` row and rejects any status other than `PROVIDER_PENDING`, a payment can never be processed twice.
+
+---
+
+## 6. Double-Entry Ledger Design
+
+Every successful (`LEDGER_POSTED`) payment generates **two matching rows** in `ledger_ledgerentry` within the same atomic database transaction as the balance updates:
+
+| Entry | `entry_type` | `account_type` | `account_reference` | Effect |
 | --- | --- | --- | --- | --- |
-| **Customer** | `+231770000001` | `1234` | `/customer/dashboard` | `500.00 LRD` Wallet |
-| **Merchant** | `mer_demo_001` | `1234` | `/merchant/dashboard` | `0.00 LRD` Payable |
-| **Admin / Operations** | `admin` | `admin123` | `/admin/dashboard` | N/A |
+| Row 1 | `DEBIT` | `CUSTOMER_WALLET` | Customer username/phone | Records funds leaving the customer wallet |
+| Row 2 | `CREDIT` | `MERCHANT_PAYABLE` | Merchant `merchant_id` | Records payable obligation owed to the merchant |
+
+Key accounting safeguards in `Backend/ledger/models.py`:
+- All monetary columns use `DecimalField(max_digits=14, decimal_places=2)` — floating-point arithmetic is never used.
+- A database check constraint (`ledger_entry_amount_positive`) forbids zero or negative entries.
+- A unique constraint (`unique_payment_ledger_entry_type` on `(payment, entry_type)`) ensures a payment can have at most one `DEBIT` and one `CREDIT` entry.
+- The Ledger Inspector and Reconciliation endpoints verify that `SUM(DEBIT) == SUM(CREDIT)`.
 
 ---
 
-## Core Business Workflows
+## 7. Settlement Simulation Workflow
 
-### 1. Payment Workflow
-1. Customer logs in with mobile number + PIN and submits a **Food** or **Water** payment.
-2. Payment is created with status `PROVIDER_PENDING`. Neither customer wallet nor merchant balance changes yet.
-3. Admin reviews pending payments and processes each payment once:
-   - **Approve (`SUCCESS`)**: Inside `transaction.atomic()` with row locks (`select_for_update`), status changes to `LEDGER_POSTED`, customer wallet is debited, merchant payable balance increases, and two balanced `LedgerEntry` rows (`DEBIT` on `CUSTOMER_WALLET`, `CREDIT` on `MERCHANT_PAYABLE`) are recorded.
-   - **Fail (`FAILED`)**: Status changes to `FAILED`; customer wallet and merchant payable balances are untouched and no ledger postings are created.
-4. Duplicate processing is blocked at both service and database levels.
-
-### 2. Settlement Workflow
-- Admin selects unsettled `LEDGER_POSTED` payments to create a settlement batch.
-- Batch status is always `SETTLEMENT_SIMULATED_ONLY` (no real bank transfers occur).
-- Each payment has a `OneToOneField` constraint in `SettlementTransaction`, guaranteeing a payment can never belong to more than one batch.
-
-### 3. Reconciliation
-- Verifies that `Total Debits == Total Credits`, `Ledger Credits == Posted Payments`, `Merchant Payable == Posted Payments`, `Settled + Unsettled == Posted Payments`, and `0` ledger entries exist for pending/failed payments.
+1. Admin opens the **Settlements** tab, which queries `GET /api/operations/settlements/eligible/`. Only payments with `status = LEDGER_POSTED` and no linked `SettlementTransaction` appear.
+2. Admin selects one or more eligible payments and submits `POST /api/operations/settlements/`.
+3. `create_settlement_batch()` locks the `Merchant` and selected `Payment` rows inside `transaction.atomic()`:
+   - Rejects any `PROVIDER_PENDING` or `FAILED` payment.
+   - Rejects any payment already linked to a `SettlementTransaction`.
+   - Creates a `SettlementBatch` with a unique `SET-...` reference, calculated `total_amount`, `transaction_count`, and status **`SETTLEMENT_SIMULATED_ONLY`**.
+   - Creates `SettlementTransaction` records for each included payment.
+4. **Duplicate Settlement Prevention:** `SettlementTransaction.payment` is a `OneToOneField`, creating a PostgreSQL `UNIQUE` constraint that makes it impossible for any payment to belong to more than one batch.
+5. No actual bank transfer is executed; `Merchant.payable_balance` reflects total ledger-posted earnings while settled vs. unsettled portions are tracked separately.
 
 ---
 
-## Local Setup Instructions
+## 8. Environment Variables Configuration
 
-### 1. PostgreSQL Database
-Create a PostgreSQL database named `banking_db`:
+Never commit `.env` files containing real secrets or database passwords. Both `.gitignore` and the repository layout keep local secrets out of version control.
+
+### Backend (`Backend/.env.example`)
+Copy `Backend/.env.example` to `Backend/.env` and fill in your local values:
+
+```env
+SECRET_KEY=replace-with-a-strong-random-secret-key
+DEBUG=True
+ALLOWED_HOSTS=localhost,127.0.0.1
+DB_NAME=banking_db
+DB_USER=postgres
+DB_PASSWORD=your-postgres-password
+DB_HOST=localhost
+DB_PORT=5432
+CORS_ALLOWED_ORIGINS=http://localhost:5173,http://127.0.0.1:5173
+```
+
+`Backend/config/settings.py` automatically reads `Backend/.env` on startup if the file exists (and falls back to OS environment variables in production).
+
+### Frontend (`Frontend/.env.example`)
+Copy `Frontend/.env.example` to `Frontend/.env`:
+
+```env
+VITE_API_BASE_URL=http://localhost:8000/api
+```
+
+---
+
+## 9. Backend Installation & Setup
+
+### Prerequisites
+- Python 3.12+ (installed locally with virtual environment support)
+- PostgreSQL running on `localhost:5432`
+
+### Step 1: Create the PostgreSQL Database
+Open `psql` or pgAdmin and create the database:
 
 ```sql
 CREATE DATABASE banking_db;
 ```
 
-### 2. Backend Setup
-```bash
+### Step 2: Create Virtual Environment & Install Dependencies
+```powershell
 cd Backend
 python -m venv venv
-# Windows:
-venv\Scripts\activate
-# macOS/Linux:
-# source venv/bin/activate
-
+.\venv\Scripts\activate
 pip install -r requirements.txt
-copy .env.example .env   # Update DB_PASSWORD and SECRET_KEY in .env
+```
+*(On macOS/Linux: `source venv/bin/activate`)*
+
+### Step 3: Configure Environment & Run Migrations
+```powershell
+copy .env.example .env
+# Edit .env and set your local DB_PASSWORD and SECRET_KEY
 python manage.py migrate
 python manage.py seed_demo_data
-python manage.py runserver
 ```
 
-The backend API runs at `http://localhost:8000/api/`.
+`seed_demo_data` is safe to re-run and creates the three demo accounts with hashed passwords plus a `500.00 LRD` wallet for the demo customer.
 
-### 3. Frontend Setup
-```bash
+---
+
+## 10. Frontend Installation & Setup
+
+### Prerequisites
+- Node.js 20+ and `npm`
+
+```powershell
 cd Frontend
 npm install
 copy .env.example .env
-npm run dev
 ```
 
-The frontend app runs at `http://localhost:5173`.
+*(Note: On Windows PowerShell, if `npm` scripts are blocked by execution policy, use `npm.cmd` instead of `npm`, e.g. `npm.cmd install`.)*
 
 ---
 
-## Running Tests
+## 11. Running the Application Locally
 
-Backend automated tests (tests auth, role permissions, payment workflow, double-entry ledger, duplicate prevention, settlement eligibility, and reconciliation):
+Start both servers in separate terminals:
 
-```bash
+**Terminal 1 — Django Backend (`http://localhost:8000`):**
+```powershell
 cd Backend
-python manage.py test accounts payments settlements
+.\venv\Scripts\python.exe manage.py runserver
 ```
 
-Frontend lint & build check:
-
-```bash
+**Terminal 2 — React + Vite Frontend (`http://localhost:5173`):**
+```powershell
 cd Frontend
-npm run lint
-npm run build
+npm.cmd run dev
+```
+
+Open **`http://localhost:5173`** in your browser. (Opening `http://localhost:8000/` directly only shows the API health JSON message, because the React interface is served on port `5173`.)
+
+### Running Tests & Checks
+```powershell
+# Backend integration tests (runs against PostgreSQL test database)
+cd Backend
+.\venv\Scripts\python.exe manage.py test accounts payments settlements
+
+# Frontend lint & production build check
+cd Frontend
+npm.cmd run lint
+npm.cmd run build
 ```
 
 ---
 
-## API Documentation
+## 12. Demo Credentials
 
-All protected endpoints require header: `Authorization: Token <token>`
+| Role | Identifier | PIN / Password | Landing Route | Initial Balance |
+| --- | --- | --- | --- | --- |
+| **Customer** | `+231770000001` | `1234` | `/customer/dashboard` | `500.00 LRD` Wallet |
+| **Merchant** | `mer_demo_001` | `1234` | `/merchant/dashboard` | `0.00 LRD` Payable |
+| **Admin / Operations** | `admin` | `admin123` | `/admin/dashboard` | N/A |
 
-### Authentication (`/api/auth/`)
-- `POST /api/auth/login/` — Login with `{ portal, identifier, password }`
-- `POST /api/auth/logout/` — Revoke current API token
-- `GET /api/auth/me/` — Return authenticated user summary and role
-
-### Customer (`/api/wallet/`, `/api/customer/payments/`)
-- `GET /api/wallet/` — Get wallet balance and payment summary counts
-- `GET /api/customer/payments/` — List customer's payment history
-- `POST /api/customer/payments/` — Submit new Food/Water payment (`PROVIDER_PENDING`)
-
-### Merchant (`/api/merchant/`)
-- `GET /api/merchant/overview/` — Get payable balance, incoming pending payments, payment history, and settlement history
-
-### Admin / Operations (`/api/operations/`)
-- `GET /api/operations/dashboard/` — Operations metrics and ledger balance status
-- `GET /api/operations/payments/?status=` — List all or filtered payments
-- `POST /api/operations/payments/<id>/process/` — Process pending payment (`{ "outcome": "SUCCESS" | "FAILED", "failure_reason": "..." }`)
-- `GET /api/operations/ledger/` — View double-entry ledger journal and debit/credit totals
-- `GET /api/operations/settlements/eligible/` — List unsettled `LEDGER_POSTED` payments
-- `GET /api/operations/settlements/` — List all simulated settlement batches
-- `POST /api/operations/settlements/` — Create simulated settlement batch (`{ "merchant_id": "...", "payment_ids": [...], "notes": "..." }`)
-- `GET /api/operations/reconciliation/` — Run live financial reconciliation checks and list audit history
-- `POST /api/operations/reconciliation/` — Run and save a `ReconciliationRecord` audit snapshot to PostgreSQL
+All passwords and PINs are hashed with Django's `set_password()` in PostgreSQL. On the Login page, you can switch between the **Customer**, **Merchant**, and **Admin** tabs and click **Auto-fill** to populate the demo credentials.
 
 ---
 
-## GitHub & Deployment Notes
+## 13. API Endpoints Reference
 
-### Before Pushing to GitHub
-- Confirm `.env` files (`Backend/.env`, `Frontend/.env`) are **not** tracked (`git status` should never show `.env`).
-- Never commit `SECRET_KEY` or PostgreSQL passwords.
+All endpoints except `/`, `/api/`, and `/api/auth/login/` require the HTTP header:
 
-### Production Deployment Checklist
-1. **Backend (e.g., Render / Railway / Fly.io + Managed PostgreSQL):**
-   - Set environment variables: `SECRET_KEY`, `DEBUG=False`, `ALLOWED_HOSTS=your-api-domain.com`, `DB_NAME`, `DB_USER`, `DB_PASSWORD`, `DB_HOST`, `DB_PORT`, `CORS_ALLOWED_ORIGINS=https://your-frontend-domain.com`.
-   - Run `python manage.py migrate` and `python manage.py collectstatic --noinput`.
-   - Serve with `gunicorn config.wsgi:application` (add `gunicorn` and `whitenoise` if serving Django static files in production).
-2. **Frontend (e.g., Vercel / Netlify):**
-   - Set `VITE_API_BASE_URL=https://your-api-domain.com/api`.
-   - Build command: `npm run build`, output directory: `dist`.
+```http
+Authorization: Token <your-token>
+```
+
+### Health & Authentication (`accounts`)
+| Method | Endpoint | Access | Description |
+| --- | --- | --- | --- |
+| `GET` | `/` and `/api/` | Public | API health check message |
+| `POST` | `/api/auth/login/` | Public | Authenticate by `portal` (`CUSTOMER`/`MERCHANT`/`ADMIN`), `identifier`, and `password`; returns DRF token & user summary |
+| `POST` | `/api/auth/logout/` | Authenticated | Deletes the caller's current DRF auth token |
+| `GET` | `/api/auth/me/` | Authenticated | Returns server-verified user profile and role |
+
+### Customer Portal (`wallet`, `payments`)
+| Method | Endpoint | Access | Description |
+| --- | --- | --- | --- |
+| `GET` | `/api/wallet/` | Customer only | Returns wallet ID, balance, currency, payment summary counts, and registered merchants list |
+| `GET` | `/api/customer/payments/` | Customer only | Lists the authenticated customer's own payment history |
+| `POST` | `/api/customer/payments/` | Customer only | Creates a new `FOOD` or `WATER` payment in `PROVIDER_PENDING` status |
+
+### Merchant Portal (`accounts`)
+| Method | Endpoint | Access | Description |
+| --- | --- | --- | --- |
+| `GET` | `/api/merchant/overview/` | Merchant only | Returns merchant profile, `pos_status`, `payable_balance`, incoming pending payments, full payment history, and settlement batch history |
+
+### Admin / Operations Portal (`settlements`, `ledger`)
+| Method | Endpoint | Access | Description |
+| --- | --- | --- | --- |
+| `GET` | `/api/operations/dashboard/` | Admin only | Returns customer/merchant/transaction counts, volumes, wallet/payable totals, settlement totals, and ledger balance status |
+| `GET` | `/api/operations/payments/` | Admin only | Lists all payments; supports optional `?status=PROVIDER_PENDING|LEDGER_POSTED|FAILED` query filter |
+| `POST` | `/api/operations/payments/<payment_id>/process/` | Admin only | Simulates payment outcome (`{ "outcome": "SUCCESS" | "FAILED", "failure_reason": "..." }`) atomically |
+| `GET` | `/api/operations/ledger/` | Admin only | Lists all `LedgerEntry` rows with debit/credit totals and `is_balanced` flag |
+| `GET` | `/api/operations/settlements/eligible/` | Admin only | Lists unsettled `LEDGER_POSTED` payments eligible for settlement (optional `?merchant_id=`) |
+| `GET` | `/api/operations/settlements/` | Admin only | Lists all `SettlementBatch` records and nested `SettlementTransaction` items |
+| `POST` | `/api/operations/settlements/` | Admin only | Creates a `SETTLEMENT_SIMULATED_ONLY` batch (`{ "merchant_id": "...", "payment_ids": [...], "notes": "..." }`) |
+| `GET` | `/api/operations/reconciliation/` | Admin only | Computes live reconciliation checks (`MATCHED`/`BALANCED`/`SIMULATED_ONLY`) and returns saved history |
+| `POST` | `/api/operations/reconciliation/` | Admin only | Runs reconciliation checks and saves a `ReconciliationRecord` snapshot to PostgreSQL |
+
+---
+
+## 14. Current Status & Known Limitations
+
+### Implemented & Verified
+- All three role-based portals (`/customer/dashboard`, `/merchant/dashboard`, `/admin/dashboard`) are implemented and connected to PostgreSQL via DRF APIs.
+- Automated backend tests (`manage.py test accounts payments settlements`) verify authentication, role isolation (`403`), `PROVIDER_PENDING` initiation, atomic `SUCCESS`/`FAILED` simulation, double-entry ledger balance, duplicate payment/settlement prevention, merchant overview, and reconciliation checks.
+- Frontend linting (`oxlint`) passes with `0` errors and `vite build` succeeds.
+
+### Known Limitations
+- **Simulated Payouts Only:** Settlement batches strictly remain `SETTLEMENT_SIMULATED_ONLY`; no external banking APIs or payment gateways are integrated.
+- **No Self-Service Registration or Top-Up UI:** Only the seeded demo Customer, Merchant, and Admin accounts (plus users created via Django Admin) exist; there is no public signup or wallet top-up endpoint/screen.
+- **Single Seeded Currency:** The demo wallet uses `LRD` without multi-currency conversion.
+- **Token Lifecycle:** Uses standard DRF `TokenAuthentication` (tokens persist until explicit logout rather than expiring/refreshing via JWT).
+- **Production Serving:** `requirements.txt` contains development dependencies; for cloud deployment (e.g., Render/Railway), install a WSGI server such as `gunicorn` (and `whitenoise` if serving static files from Django) and configure production environment variables (`DEBUG=False`, strong `SECRET_KEY`, `ALLOWED_HOSTS`, `CORS_ALLOWED_ORIGINS`).
