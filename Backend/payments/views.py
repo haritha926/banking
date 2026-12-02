@@ -6,6 +6,11 @@ from accounts.permissions import IsCustomer
 
 from .models import Payment
 from .serializers import CreateCustomerPaymentSerializer, PaymentSerializer
+from .services import (
+    InsufficientWalletBalanceError,
+    PaymentProcessingError,
+    initiate_customer_payment,
+)
 
 
 class CustomerPaymentListCreateView(APIView):
@@ -30,21 +35,18 @@ class CustomerPaymentListCreateView(APIView):
         serializer = CreateCustomerPaymentSerializer(data=data, context={'request': request})
         serializer.is_valid(raise_exception=True)
 
-        category = serializer.validated_data['category']
-        amount = serializer.validated_data['amount']
-        merchant = serializer.validated_data['merchant']
-        description = serializer.validated_data.get('description', '').strip()
-        if not description:
-            description = f'{category.title()} bill payment'
-
-        payment = Payment.objects.create(
-            customer=request.user,
-            merchant=merchant,
-            category=category,
-            amount=amount,
-            status=Payment.STATUS_PROVIDER_PENDING,
-            description=description,
-        )
+        try:
+            payment = initiate_customer_payment(
+                customer=request.user,
+                category=serializer.validated_data['category'],
+                amount=serializer.validated_data['amount'],
+                description=serializer.validated_data.get('description', ''),
+                merchant_id=serializer.validated_data.get('merchant_id', ''),
+            )
+        except InsufficientWalletBalanceError as exc:
+            return Response(exc.to_response_dict(), status=status.HTTP_400_BAD_REQUEST)
+        except PaymentProcessingError as exc:
+            return Response({'detail': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
 
         return Response(
             {

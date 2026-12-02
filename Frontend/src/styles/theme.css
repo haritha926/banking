@@ -938,6 +938,54 @@
   padding: 4px;
 }
 
+.alert-title {
+  font-weight: 700;
+  font-size: 0.94rem;
+  margin-bottom: 3px;
+}
+
+.alert-metrics {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 10px;
+}
+
+.alert-metric-chip {
+  background: rgba(255, 255, 255, 0.72);
+  border: 1px solid rgba(15, 23, 42, 0.08);
+  border-radius: 8px;
+  padding: 6px 11px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 140px;
+}
+
+.alert-metric-label {
+  font-size: 0.72rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  opacity: 0.8;
+}
+
+.alert-metric-value {
+  font-size: 0.9rem;
+  font-weight: 700;
+}
+
+.inline-shortfall-hint {
+  margin-top: 7px;
+  padding: 8px 11px;
+  border-radius: 8px;
+  background: var(--danger-soft);
+  border: 1px solid #fecaca;
+  color: #991b1b;
+  font-size: 0.8rem;
+  font-weight: 500;
+}
+
 .empty-state {
   padding: 46px 20px;
   text-align: center;

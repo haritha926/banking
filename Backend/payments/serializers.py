@@ -3,7 +3,6 @@ from decimal import Decimal
 from rest_framework import serializers
 
 from accounts.models import Merchant
-from wallet.models import Wallet
 
 from .models import Payment
 
@@ -53,7 +52,7 @@ class PaymentSerializer(serializers.ModelSerializer):
 
 
 class CreateCustomerPaymentSerializer(serializers.Serializer):
-    """Validates a customer's new Food or Water payment request."""
+    """Validates a customer's new Food or Water payment input fields."""
 
     category = serializers.ChoiceField(choices=Payment.CATEGORY_CHOICES)
     amount = serializers.DecimalField(max_digits=14, decimal_places=2)
@@ -65,27 +64,8 @@ class CreateCustomerPaymentSerializer(serializers.Serializer):
             raise serializers.ValidationError('Payment amount must be greater than zero.')
         return value.quantize(Decimal('0.01'))
 
-    def validate(self, attrs):
-        request = self.context['request']
-        user = request.user
-
-        wallet = Wallet.objects.filter(user=user).first()
-        if wallet is None:
-            raise serializers.ValidationError({'detail': 'Customer wallet not found.'})
-
-        if wallet.balance < attrs['amount']:
-            raise serializers.ValidationError({
-                'amount': f'Insufficient wallet balance. Available balance is {wallet.balance}.'
-            })
-
-        merchant_code = (attrs.get('merchant_id') or '').strip()
-        if merchant_code:
-            merchant = Merchant.objects.filter(merchant_id=merchant_code).first()
-        else:
-            merchant = Merchant.objects.order_by('id').first()
-
-        if merchant is None:
-            raise serializers.ValidationError({'merchant_id': 'Target merchant account not found.'})
-
-        attrs['merchant'] = merchant
-        return attrs
+    def validate_merchant_id(self, value):
+        merchant_code = (value or '').strip()
+        if merchant_code and not Merchant.objects.filter(merchant_id=merchant_code).exists():
+            raise serializers.ValidationError('Target merchant account not found.')
+        return merchant_code

@@ -10,7 +10,11 @@ from accounts.permissions import IsAdminRole
 from ledger.models import LedgerEntry
 from payments.models import Payment
 from payments.serializers import PaymentSerializer
-from payments.services import PaymentProcessingError, process_payment
+from payments.services import (
+    InsufficientWalletBalanceError,
+    PaymentProcessingError,
+    process_payment,
+)
 from settlements.models import ReconciliationRecord, SettlementBatch, SettlementTransaction
 from settlements.serializers import SettlementBatchSerializer
 from settlements.services import SettlementError, create_settlement_batch
@@ -216,6 +220,8 @@ class AdminProcessPaymentView(APIView):
                 admin_user=request.user,
                 failure_reason=failure_reason,
             )
+        except InsufficientWalletBalanceError as exc:
+            return Response(exc.to_response_dict(), status=status.HTTP_400_BAD_REQUEST)
         except PaymentProcessingError as exc:
             return Response({'detail': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
 

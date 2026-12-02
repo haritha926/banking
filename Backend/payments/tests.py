@@ -115,12 +115,44 @@ class PaymentWorkflowTests(TestCase):
         self.assertEqual(dup_water.status_code, 400)
 
     def test_insufficient_balance_rejected(self):
+        # Case 1: Wallet 500.00, payment 600.00 -> rejected with 400 and structured shortfall
         res = self.customer_client.post('/api/customer/payments/', {
             'category': 'FOOD',
-            'amount': '9999.00',
+            'amount': '600.00',
         }, format='json')
         self.assertEqual(res.status_code, 400)
+        self.assertEqual(res.data['code'], 'INSUFFICIENT_BALANCE')
+        self.assertEqual(res.data['title'], 'Insufficient Wallet Balance')
+        self.assertEqual(res.data['available_balance'], '500.00')
+        self.assertEqual(res.data['required_amount'], '600.00')
+        self.assertEqual(res.data['shortfall_amount'], '100.00')
+        self.assertIn('Please add', res.data['detail'])
+
+        wallet = Wallet.objects.get(user__username='+231770000001')
+        self.assertEqual(wallet.balance, Decimal('500.00'))
         self.assertEqual(Payment.objects.count(), 0)
+        self.assertEqual(LedgerEntry.objects.count(), 0)
+
+    def test_valid_payment_within_balance_debits_to_expected_remaining(self):
+        # Case 2: Wallet 500.00, payment 300.00 -> accepted, posted, remaining balance 200.00
+        create_res = self.customer_client.post('/api/customer/payments/', {
+            'category': 'WATER',
+            'amount': '300.00',
+        }, format='json')
+        self.assertEqual(create_res.status_code, 201)
+        payment_id = create_res.data['payment']['id']
+
+        proc_res = self.admin_client.post(f'/api/operations/payments/{payment_id}/process/', {
+            'outcome': 'SUCCESS',
+        }, format='json')
+        self.assertEqual(proc_res.status_code, 200)
+        self.assertEqual(proc_res.data['payment']['status'], 'LEDGER_POSTED')
+
+        wallet = Wallet.objects.get(user__username='+231770000001')
+        merchant = Merchant.objects.get(merchant_id='mer_demo_001')
+        self.assertEqual(wallet.balance, Decimal('200.00'))
+        self.assertEqual(merchant.payable_balance, Decimal('300.00'))
+        self.assertEqual(LedgerEntry.objects.filter(payment_id=payment_id).count(), 2)
 
     def test_two_pending_payments_exceeding_wallet_balance(self):
         # Wallet starts at 500.00 LRD; two pending 300.00 payments pass initiation

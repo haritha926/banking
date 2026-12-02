@@ -11,7 +11,86 @@ from .models import Payment
 
 
 class PaymentProcessingError(Exception):
-    """Raised when a payment cannot be processed."""
+    """Raised when a payment cannot be initiated or processed."""
+
+
+class InsufficientWalletBalanceError(PaymentProcessingError):
+    """Raised when the customer's wallet balance is less than the payment amount."""
+
+    def __init__(self, *, available_balance, required_amount, currency='LRD'):
+        self.available_balance = Decimal(available_balance).quantize(Decimal('0.01'))
+        self.required_amount = Decimal(required_amount).quantize(Decimal('0.01'))
+        self.shortfall_amount = (self.required_amount - self.available_balance).quantize(Decimal('0.01'))
+        self.currency = currency or 'LRD'
+
+        avail_str = self._fmt(self.available_balance)
+        req_str = self._fmt(self.required_amount)
+        short_str = self._fmt(self.shortfall_amount)
+        self.title = 'Insufficient Wallet Balance'
+        self.detail = (
+            f'Your wallet balance is {avail_str}, but this payment requires {req_str}. '
+            f'Please add {short_str} to your wallet to complete this payment.'
+        )
+        super().__init__(self.detail)
+
+    def _fmt(self, value):
+        if self.currency == 'INR':
+            return f'₹{value:,.2f}'
+        if self.currency == 'USD':
+            return f'${value:,.2f}'
+        return f'{value:,.2f} {self.currency}'
+
+    def to_response_dict(self):
+        return {
+            'code': 'INSUFFICIENT_BALANCE',
+            'title': self.title,
+            'detail': self.detail,
+            'available_balance': f'{self.available_balance:.2f}',
+            'required_amount': f'{self.required_amount:.2f}',
+            'shortfall_amount': f'{self.shortfall_amount:.2f}',
+            'currency': self.currency,
+        }
+
+
+@transaction.atomic
+def initiate_customer_payment(*, customer, category, amount, description='', merchant_id=''):
+    """
+    Validates wallet balance under a database row lock and creates a PROVIDER_PENDING payment.
+    """
+    wallet = Wallet.objects.select_for_update().filter(user=customer).first()
+    if wallet is None:
+        raise PaymentProcessingError('Customer wallet not found.')
+
+    normalized_amount = Decimal(amount).quantize(Decimal('0.01'))
+    if normalized_amount <= Decimal('0.00'):
+        raise PaymentProcessingError('Payment amount must be greater than zero.')
+
+    if wallet.balance < normalized_amount:
+        raise InsufficientWalletBalanceError(
+            available_balance=wallet.balance,
+            required_amount=normalized_amount,
+            currency=wallet.currency,
+        )
+
+    merchant_code = (merchant_id or '').strip()
+    if merchant_code:
+        merchant = Merchant.objects.filter(merchant_id=merchant_code).first()
+    else:
+        merchant = Merchant.objects.order_by('id').first()
+
+    if merchant is None:
+        raise PaymentProcessingError('Target merchant account not found.')
+
+    clean_description = (description or '').strip() or f'{category.title()} bill payment'
+
+    return Payment.objects.create(
+        customer=customer,
+        merchant=merchant,
+        category=category,
+        amount=normalized_amount,
+        status=Payment.STATUS_PROVIDER_PENDING,
+        description=clean_description,
+    )
 
 
 @transaction.atomic
@@ -57,8 +136,10 @@ def process_payment(*, payment_id, outcome, admin_user, failure_reason=''):
     merchant = Merchant.objects.select_for_update().get(pk=payment.merchant_id)
 
     if wallet.balance < payment.amount:
-        raise PaymentProcessingError(
-            f'Insufficient wallet balance ({wallet.balance}) for payment {payment.amount}.'
+        raise InsufficientWalletBalanceError(
+            available_balance=wallet.balance,
+            required_amount=payment.amount,
+            currency=wallet.currency,
         )
 
     wallet.balance = (wallet.balance - payment.amount).quantize(Decimal('0.01'))

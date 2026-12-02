@@ -33,7 +33,7 @@ export default function CustomerDashboard() {
   const [description, setDescription] = useState('');
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [submitting, setSubmitting] = useState(false);
-  const [alert, setAlert] = useState({ type: '', message: '' });
+  const [alert, setAlert] = useState({ type: '', title: '', message: '', details: [] });
 
   const [searchTerm, setSearchTerm] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
@@ -57,7 +57,9 @@ export default function CustomerDashboard() {
     } catch (err) {
       setAlert({
         type: 'error',
+        title: '',
         message: extractApiError(err, 'Failed to load wallet and transaction history.'),
+        details: [],
       });
     } finally {
       setLoading(false);
@@ -69,27 +71,54 @@ export default function CustomerDashboard() {
     void loadData(false);
   }, [loadData]);
 
+  function buildInsufficientBalanceAlert(availableVal, requiredVal, curr) {
+    const availNum = Number(availableVal ?? 0);
+    const reqNum = Number(requiredVal ?? 0);
+    const shortfallNum = Math.max(0, reqNum - availNum);
+    const availFmt = formatMoney(availNum, curr);
+    const reqFmt = formatMoney(reqNum, curr);
+    const shortFmt = formatMoney(shortfallNum, curr);
+
+    return {
+      type: 'error',
+      title: 'Insufficient Wallet Balance',
+      message: `Your wallet balance is ${availFmt}, but this payment requires ${reqFmt}. Please add ${shortFmt} to your wallet to complete this payment.`,
+      details: [
+        { label: 'Available Balance', value: availFmt },
+        { label: 'Required Amount', value: reqFmt },
+        { label: 'Remaining Needed', value: shortFmt },
+      ],
+    };
+  }
+
   function handleReviewPayment(e) {
     e.preventDefault();
-    setAlert({ type: '', message: '' });
+    setAlert({ type: '', title: '', message: '', details: [] });
 
     if (!selectedMerchantId) {
-      setAlert({ type: 'error', message: 'Please select a registered merchant.' });
+      setAlert({
+        type: 'error',
+        title: '',
+        message: 'Please select a registered merchant.',
+        details: [],
+      });
       return;
     }
 
     const numericAmount = Number(amount);
     if (!amount || Number.isNaN(numericAmount) || numericAmount <= 0) {
-      setAlert({ type: 'error', message: 'Please enter a valid payment amount greater than zero.' });
+      setAlert({
+        type: 'error',
+        title: '',
+        message: 'Please enter a valid payment amount greater than zero.',
+        details: [],
+      });
       return;
     }
 
     const available = Number(wallet?.balance ?? 0);
     if (numericAmount > available) {
-      setAlert({
-        type: 'error',
-        message: `Insufficient wallet balance (${formatMoney(available, wallet?.currency || 'LRD')}).`,
-      });
+      setAlert(buildInsufficientBalanceAlert(available, numericAmount, wallet?.currency || 'LRD'));
       return;
     }
 
@@ -110,7 +139,9 @@ export default function CustomerDashboard() {
       const created = res.data.payment;
       setAlert({
         type: 'success',
-        message: `Payment ${created.reference} (${formatMoney(created.amount, wallet?.currency || 'LRD')}) submitted with status PROVIDER_PENDING. Your wallet will be debited once Operations approves it.`,
+        title: 'Payment Submitted',
+        message: `Payment ${created.reference} (${formatMoney(created.amount, wallet?.currency || 'LRD')}) submitted with status PROVIDER_PENDING. Your wallet balance will update once Operations approves it.`,
+        details: [],
       });
       setAmount('');
       setDescription('');
@@ -118,10 +149,24 @@ export default function CustomerDashboard() {
       await loadData(true);
     } catch (err) {
       setConfirmOpen(false);
-      setAlert({
-        type: 'error',
-        message: extractApiError(err, 'Unable to submit payment.'),
-      });
+      const errData = err?.response?.data;
+      if (errData?.code === 'INSUFFICIENT_BALANCE') {
+        setAlert(
+          buildInsufficientBalanceAlert(
+            errData.available_balance,
+            errData.required_amount,
+            errData.currency || wallet?.currency || 'LRD'
+          )
+        );
+        await loadData(true);
+      } else {
+        setAlert({
+          type: 'error',
+          title: 'Payment Validation Failed',
+          message: extractApiError(err, 'Unable to submit payment.'),
+          details: [],
+        });
+      }
     } finally {
       setSubmitting(false);
     }
@@ -147,6 +192,11 @@ export default function CustomerDashboard() {
   const summary = wallet?.summary || {};
   const merchants = wallet?.merchants || [];
   const selectedMerchantObj = merchants.find((m) => m.merchant_id === selectedMerchantId);
+  const availableBalanceNum = Number(wallet?.balance ?? 0);
+  const enteredAmountNum = Number(amount);
+  const hasLiveShortfall =
+    Boolean(amount) && !Number.isNaN(enteredAmountNum) && enteredAmountNum > availableBalanceNum;
+  const liveShortfallNum = hasLiveShortfall ? enteredAmountNum - availableBalanceNum : 0;
 
   const filteredPayments = payments.filter((p) => {
     const matchesStatus = !statusFilter || p.status === statusFilter;
@@ -229,8 +279,10 @@ export default function CustomerDashboard() {
     >
       <AlertBanner
         type={alert.type}
+        title={alert.title}
         message={alert.message}
-        onClose={() => setAlert({ type: '', message: '' })}
+        details={alert.details}
+        onClose={() => setAlert({ type: '', title: '', message: '', details: [] })}
       />
 
       {loading ? (
@@ -361,6 +413,14 @@ export default function CustomerDashboard() {
                         onChange={(e) => setAmount(e.target.value)}
                         required
                       />
+                      {hasLiveShortfall && (
+                        <div className="inline-shortfall-hint tabular-nums">
+                          <strong>Insufficient balance:</strong> Available{' '}
+                          {formatMoney(availableBalanceNum, currency)} · Required{' '}
+                          {formatMoney(enteredAmountNum, currency)} · Needed{' '}
+                          {formatMoney(liveShortfallNum, currency)}
+                        </div>
+                      )}
                     </div>
 
                     <div className="form-group">
