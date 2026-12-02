@@ -61,7 +61,7 @@ class RegisterSerializer(serializers.Serializer):
             raise serializers.ValidationError({
                 'merchant_id': 'Merchant ID must be 3-40 characters (letters, numbers, hyphens, or underscores).'
             })
-        if Merchant.objects.filter(merchant_id=merchant_id).exists() or User.objects.filter(username=merchant_id).exists():
+        if Merchant.objects.filter(merchant_id__iexact=merchant_id).exists() or User.objects.filter(username__iexact=merchant_id).exists():
             raise serializers.ValidationError({'merchant_id': 'This Merchant ID is already registered.'})
 
         attrs['business_name'] = business_name
@@ -158,6 +158,10 @@ class LoginSerializer(serializers.Serializer):
                 raise serializers.ValidationError({
                     'detail': 'This account does not have Admin portal access.'
                 })
+            if profile is not None and profile.role != 'ADMIN':
+                raise serializers.ValidationError({
+                    'detail': 'This account does not have Admin portal access.'
+                })
         else:
             if profile is None:
                 raise serializers.ValidationError({
@@ -167,6 +171,11 @@ class LoginSerializer(serializers.Serializer):
             if portal and profile.role != portal:
                 raise serializers.ValidationError({
                     'detail': f'This account does not have {portal.title()} portal access.'
+                })
+
+            if portal == 'MERCHANT' and not Merchant.objects.filter(user=user).exists():
+                raise serializers.ValidationError({
+                    'detail': 'Merchant profile is not configured for this user.'
                 })
 
         attrs['user'] = user
@@ -194,13 +203,22 @@ class LoginSerializer(serializers.Serializer):
                 'user__profile'
             ).filter(merchant_id=identifier).first()
 
+            if merchant is None:
+                merchant = Merchant.objects.select_related(
+                    'user__profile'
+                ).filter(merchant_id__iexact=identifier).first()
+
             if merchant:
                 return merchant.user
 
-            return User.objects.select_related('profile').filter(
-                username=identifier,
-                profile__role='MERCHANT'
-            ).first()
+            return (
+                User.objects.select_related('profile')
+                .filter(username=identifier, profile__role='MERCHANT')
+                .first()
+                or User.objects.select_related('profile')
+                .filter(username__iexact=identifier, profile__role='MERCHANT')
+                .first()
+            )
 
         if portal == 'ADMIN':
             return User.objects.filter(username=identifier).first()
@@ -219,9 +237,10 @@ class LoginSerializer(serializers.Serializer):
         if profile:
             return profile.user
 
-        merchant = Merchant.objects.select_related('user').filter(
-            merchant_id=identifier
-        ).first()
+        merchant = (
+            Merchant.objects.select_related('user').filter(merchant_id=identifier).first()
+            or Merchant.objects.select_related('user').filter(merchant_id__iexact=identifier).first()
+        )
 
         return merchant.user if merchant else None
 
@@ -231,14 +250,18 @@ def serialize_user_summary(user):
     """Builds a safe JSON representation of the logged-in user."""
     profile = getattr(user, 'profile', None)
     merchant = getattr(user, 'merchant_account', None)
+    if profile is not None:
+        role = profile.role
+    elif user.is_staff or user.is_superuser:
+        role = 'ADMIN'
+    else:
+        role = None
+
     return {
         'id': user.id,
         'username': user.username,
         'full_name': f"{user.first_name} {user.last_name}".strip() or user.username,
-        'role': (
-    'ADMIN' if user.is_staff or user.is_superuser
-    else profile.role if profile else None
-),
+        'role': role,
         'phone': profile.phone if profile else None,
         'merchant_id': merchant.merchant_id if merchant else None,
         'business_name': merchant.business_name if merchant else None,

@@ -7,6 +7,7 @@ import {
   LayoutDashboard,
   Loader2,
   PlusCircle,
+  Radio,
   Search,
   Send,
   Utensils,
@@ -52,8 +53,8 @@ export default function CustomerDashboard() {
   const [searchTerm, setSearchTerm] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
 
-  const loadData = useCallback(async (isRefresh = false) => {
-    if (isRefresh) {
+  const loadData = useCallback(async (isRefresh = false, silent = false) => {
+    if (isRefresh && !silent) {
       setRefreshing(true);
     }
 
@@ -71,22 +72,47 @@ export default function CustomerDashboard() {
         setSelectedMerchantId((prev) => prev || walletData.merchants[0].merchant_id);
       }
     } catch (err) {
-      setAlert({
-        type: 'error',
-        title: '',
-        message: extractApiError(err, 'Failed to load wallet and transaction history.'),
-        details: [],
-        actionLabel: '',
-        shortfallAmount: '',
-      });
+      if (!silent) {
+        setAlert({
+          type: 'error',
+          title: '',
+          message: extractApiError(err, 'Failed to load wallet and transaction history.'),
+          details: [],
+          actionLabel: '',
+          shortfallAmount: '',
+        });
+      }
     } finally {
       setLoading(false);
-      setRefreshing(false);
+      if (!silent) {
+        setRefreshing(false);
+      }
     }
   }, []);
 
   useEffect(() => {
     void loadData(false);
+  }, [loadData]);
+
+  // Keep wallet balance and successful payment count synced with backend updates
+  useEffect(() => {
+    const timer = setInterval(() => {
+      void loadData(true, true);
+    }, 5000);
+
+    const handleFocusRefresh = () => {
+      if (document.visibilityState === 'visible') {
+        void loadData(true, true);
+      }
+    };
+
+    window.addEventListener('focus', handleFocusRefresh);
+    document.addEventListener('visibilitychange', handleFocusRefresh);
+    return () => {
+      clearInterval(timer);
+      window.removeEventListener('focus', handleFocusRefresh);
+      document.removeEventListener('visibilitychange', handleFocusRefresh);
+    };
   }, [loadData]);
 
   function buildInsufficientBalanceAlert(availableVal, requiredVal, curr) {
@@ -387,9 +413,22 @@ export default function CustomerDashboard() {
             <div>
               <div className="hero-banner-kicker">Customer Wallet Account</div>
               <h2 className="hero-banner-title">{wallet?.full_name || wallet?.username}</h2>
-              <p className="hero-banner-meta">
-                Mobile: <span className="mono">{wallet?.phone || '—'}</span> · Wallet ID:{' '}
-                <span className="mono">WAL-{String(wallet?.id || 0).padStart(4, '0')}</span>
+              <p className="hero-banner-meta inline-actions" style={{ marginTop: 6 }}>
+                <span>
+                  Mobile: <span className="mono">{wallet?.phone || '—'}</span> · Wallet ID:{' '}
+                  <span className="mono">WAL-{String(wallet?.id || 0).padStart(4, '0')}</span>
+                </span>
+                <span
+                  className="badge"
+                  style={{
+                    background: 'rgba(255,255,255,0.12)',
+                    color: '#e2e8f0',
+                    borderColor: 'rgba(255,255,255,0.18)',
+                  }}
+                >
+                  <Radio size={12} />
+                  Auto-sync: 5s
+                </span>
               </p>
             </div>
             <div className="hero-balance-box">
@@ -431,7 +470,7 @@ export default function CustomerDashboard() {
             />
             <StatCard
               label="Successful Payments"
-              value={String(summary.posted_count ?? 0)}
+              value={String(summary.successful_payment_count ?? summary.posted_count ?? 0)}
               subtitle={`${formatMoney(summary.posted_amount, currency)} ledger-posted`}
               icon={CheckCircle2}
               iconBg="#ecfdf5"

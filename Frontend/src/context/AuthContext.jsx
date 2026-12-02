@@ -38,8 +38,18 @@ export function AuthProvider({ children }) {
     }
 
     verifySession();
+
+    const handleUnauthorized = () => {
+      if (active) {
+        setToken(null);
+        setUser(null);
+      }
+    };
+    window.addEventListener('auth:unauthorized', handleUnauthorized);
+
     return () => {
       active = false;
+      window.removeEventListener('auth:unauthorized', handleUnauthorized);
     };
   }, []);
 

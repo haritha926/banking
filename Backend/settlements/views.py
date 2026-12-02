@@ -1,6 +1,6 @@
 from decimal import Decimal
 
-from django.db.models import Q, Sum
+from django.db.models import Count, Q, Sum
 from rest_framework import status
 from rest_framework.response import Response
 from rest_framework.views import APIView
@@ -154,20 +154,34 @@ class AdminDashboardStatsView(APIView):
     permission_classes = [IsAdminRole]
 
     def get(self, request):
-        all_payments = Payment.objects.all()
-        pending_qs = all_payments.filter(status=Payment.STATUS_PROVIDER_PENDING)
-        posted_qs = all_payments.filter(status=Payment.STATUS_LEDGER_POSTED)
-        failed_qs = all_payments.filter(status=Payment.STATUS_FAILED)
-        unsettled_qs = posted_qs.filter(settlement_transaction__isnull=True)
+        agg = Payment.objects.aggregate(
+            total_count=Count('id', distinct=True),
+            pending_count=Count('id', filter=Q(status=Payment.STATUS_PROVIDER_PENDING), distinct=True),
+            posted_count=Count('id', filter=Q(status=Payment.STATUS_LEDGER_POSTED), distinct=True),
+            failed_count=Count('id', filter=Q(status=Payment.STATUS_FAILED), distinct=True),
+            unsettled_count=Count(
+                'id',
+                filter=Q(status=Payment.STATUS_LEDGER_POSTED, settlement_transaction__isnull=True),
+                distinct=True,
+            ),
+            total_volume=Sum('amount'),
+            pending_amount=Sum('amount', filter=Q(status=Payment.STATUS_PROVIDER_PENDING)),
+            posted_amount=Sum('amount', filter=Q(status=Payment.STATUS_LEDGER_POSTED)),
+            failed_amount=Sum('amount', filter=Q(status=Payment.STATUS_FAILED)),
+            unsettled_amount=Sum(
+                'amount',
+                filter=Q(status=Payment.STATUS_LEDGER_POSTED, settlement_transaction__isnull=True),
+            ),
+        )
 
         total_wallet_balance = Wallet.objects.aggregate(total=Sum('balance'))['total'] or Decimal('0.00')
         total_merchant_payable = Merchant.objects.aggregate(total=Sum('payable_balance'))['total'] or Decimal('0.00')
 
-        total_payment_volume = all_payments.aggregate(total=Sum('amount'))['total'] or Decimal('0.00')
-        pending_amount = pending_qs.aggregate(total=Sum('amount'))['total'] or Decimal('0.00')
-        posted_amount = posted_qs.aggregate(total=Sum('amount'))['total'] or Decimal('0.00')
-        failed_amount = failed_qs.aggregate(total=Sum('amount'))['total'] or Decimal('0.00')
-        unsettled_amount = unsettled_qs.aggregate(total=Sum('amount'))['total'] or Decimal('0.00')
+        total_payment_volume = agg['total_volume'] or Decimal('0.00')
+        pending_amount = agg['pending_amount'] or Decimal('0.00')
+        posted_amount = agg['posted_amount'] or Decimal('0.00')
+        failed_amount = agg['failed_amount'] or Decimal('0.00')
+        unsettled_amount = agg['unsettled_amount'] or Decimal('0.00')
 
         total_debits = (
             LedgerEntry.objects.filter(entry_type=LedgerEntry.ENTRY_DEBIT).aggregate(total=Sum('amount'))['total']
@@ -178,21 +192,23 @@ class AdminDashboardStatsView(APIView):
             or Decimal('0.00')
         )
         total_settled = SettlementBatch.objects.aggregate(total=Sum('total_amount'))['total'] or Decimal('0.00')
+        successful_count = agg['posted_count'] or 0
 
         return Response(
             {
                 'stats': {
                     'total_customers': UserProfile.objects.filter(role='CUSTOMER').count(),
                     'total_merchants': Merchant.objects.count(),
-                    'total_transactions': all_payments.count(),
+                    'total_transactions': agg['total_count'] or 0,
                     'total_payment_volume': f'{total_payment_volume:.2f}',
-                    'pending_count': pending_qs.count(),
+                    'pending_count': agg['pending_count'] or 0,
                     'pending_amount': f'{pending_amount:.2f}',
-                    'posted_count': posted_qs.count(),
+                    'posted_count': successful_count,
+                    'successful_payment_count': successful_count,
                     'posted_amount': f'{posted_amount:.2f}',
-                    'failed_count': failed_qs.count(),
+                    'failed_count': agg['failed_count'] or 0,
                     'failed_amount': f'{failed_amount:.2f}',
-                    'unsettled_count': unsettled_qs.count(),
+                    'unsettled_count': agg['unsettled_count'] or 0,
                     'unsettled_amount': f'{unsettled_amount:.2f}',
                     'settlement_batch_count': SettlementBatch.objects.count(),
                     'total_settled_amount': f'{total_settled:.2f}',
@@ -247,13 +263,22 @@ class AdminProcessPaymentView(APIView):
             return Response({'detail': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
 
         payment = (
-            Payment.objects.select_related('customer__profile', 'merchant', 'processed_by', 'settlement_transaction__batch')
+            Payment.objects.select_related(
+                'customer__profile',
+                'customer__wallet',
+                'merchant',
+                'processed_by',
+                'settlement_transaction__batch',
+            )
             .get(pk=payment.pk)
         )
+        customer_wallet = getattr(payment.customer, 'wallet', None)
         return Response(
             {
                 'message': f'Payment {payment.reference} updated to {payment.status}.',
                 'payment': PaymentSerializer(payment).data,
+                'wallet_balance': f'{customer_wallet.balance:.2f}' if customer_wallet else None,
+                'merchant_payable_balance': f'{payment.merchant.payable_balance:.2f}',
             },
             status=status.HTTP_200_OK,
         )

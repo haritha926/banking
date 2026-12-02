@@ -16,7 +16,7 @@ export default function DashboardLayout({
   const [sidebarOpen, setSidebarOpen] = useState(false);
 
   const activeNav = navItems.find((item) => item.id === activeTab) || navItems[0];
-  const displayName = user?.full_name || user?.username || 'User';
+  const displayName = user?.business_name || user?.full_name || user?.username || 'User';
   const initials = displayName
     .split(/\s+/)
     .filter(Boolean)

@@ -8,7 +8,7 @@ from .models import Payment
 
 
 class PaymentSerializer(serializers.ModelSerializer):
-    customer_phone = serializers.CharField(source='customer.profile.phone', read_only=True)
+    customer_phone = serializers.SerializerMethodField()
     customer_name = serializers.SerializerMethodField()
     merchant_id = serializers.CharField(source='merchant.merchant_id', read_only=True)
     merchant_name = serializers.CharField(source='merchant.business_name', read_only=True)
@@ -39,6 +39,10 @@ class PaymentSerializer(serializers.ModelSerializer):
         ]
         read_only_fields = fields
 
+    def get_customer_phone(self, obj):
+        profile = getattr(obj.customer, 'profile', None)
+        return profile.phone if profile else None
+
     def get_customer_name(self, obj):
         return f'{obj.customer.first_name} {obj.customer.last_name}'.strip() or obj.customer.username
 
@@ -66,6 +70,12 @@ class CreateCustomerPaymentSerializer(serializers.Serializer):
 
     def validate_merchant_id(self, value):
         merchant_code = (value or '').strip()
-        if merchant_code and not Merchant.objects.filter(merchant_id=merchant_code).exists():
-            raise serializers.ValidationError('Target merchant account not found.')
+        if merchant_code:
+            merchant = (
+                Merchant.objects.filter(merchant_id=merchant_code).first()
+                or Merchant.objects.filter(merchant_id__iexact=merchant_code).first()
+            )
+            if merchant is None:
+                raise serializers.ValidationError('Target merchant account not found.')
+            return merchant.merchant_id
         return merchant_code

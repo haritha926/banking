@@ -26,3 +26,12 @@ class IsMerchant(HasRolePermission):
 
 class IsAdminRole(HasRolePermission):
     required_role = 'ADMIN'
+
+    def has_permission(self, request, view):
+        user = request.user
+        if not user or not user.is_authenticated:
+            return False
+        profile = getattr(user, 'profile', None)
+        if profile is not None:
+            return profile.role == self.required_role
+        return bool(user.is_staff or user.is_superuser)

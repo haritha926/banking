@@ -24,8 +24,12 @@ api.interceptors.request.use((config) => {
 api.interceptors.response.use(
   (response) => response,
   (error) => {
-    if (error.response?.status === 401) {
+    const requestUrl = error?.config?.url || '';
+    const isAuthAttempt =
+      requestUrl.includes('/auth/login/') || requestUrl.includes('/auth/register/');
+    if (error.response?.status === 401 && !isAuthAttempt) {
       localStorage.removeItem('wallet_token');
+      window.dispatchEvent(new CustomEvent('auth:unauthorized'));
     }
     return Promise.reject(error);
   }
@@ -74,6 +78,8 @@ export const customerApi = {
 
 export const merchantApi = {
   getOverview: () => api.get('/merchant/overview/'),
+  getProfile: () => api.get('/merchant/profile/'),
+  getTransactions: (params = {}) => api.get('/merchant/transactions/', { params }),
 };
 
 export const adminApi = {

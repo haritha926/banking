@@ -187,3 +187,85 @@ class PaymentWorkflowTests(TestCase):
         self.assertEqual(wallet.balance, Decimal('200.00'))
         self.assertEqual(merchant.payable_balance, Decimal('300.00'))
         self.assertEqual(Payment.objects.get(pk=p2_id).status, Payment.STATUS_PROVIDER_PENDING)
+
+    def test_recharge_500_pay_600_leaves_400_and_exact_counts_across_portals(self):
+        # 1. Initial wallet is 500.00 -> recharge 500.00 -> updated balance 1000.00
+        order_id = self.customer_client.post('/api/wallet/recharge/orders/', {
+            'amount': '500.00',
+        }, format='json').data['recharge']['gateway_order_id']
+        rch_ok = self.customer_client.post('/api/wallet/recharge/sandbox-callback/', {
+            'order_id': order_id,
+            'outcome': 'SUCCESS',
+        }, format='json')
+        self.assertEqual(rch_ok.status_code, 200)
+        self.assertEqual(rch_ok.data['wallet_balance'], '1000.00')
+
+        # 2. Customer creates Food payment 600.00 -> still PROVIDER_PENDING (balance unchanged, successful count 0)
+        p_ok = self.customer_client.post('/api/customer/payments/', {
+            'category': 'FOOD',
+            'amount': '600.00',
+        }, format='json')
+        self.assertEqual(p_ok.status_code, 201)
+        p_ok_id = p_ok.data['payment']['id']
+
+        cust_wallet_pending = self.customer_client.get('/api/wallet/')
+        self.assertEqual(cust_wallet_pending.data['balance'], '1000.00')
+        self.assertEqual(cust_wallet_pending.data['summary']['successful_payment_count'], 0)
+
+        # 3. Admin approves 600.00 payment -> wallet becomes 400.00, 1 debit ledger entry, count=1 across all 3 portals
+        proc_ok = self.admin_client.post(f'/api/operations/payments/{p_ok_id}/process/', {
+            'outcome': 'SUCCESS',
+        }, format='json')
+        self.assertEqual(proc_ok.status_code, 200)
+        self.assertEqual(proc_ok.data['wallet_balance'], '400.00')
+        self.assertEqual(proc_ok.data['merchant_payable_balance'], '600.00')
+
+        self.assertEqual(
+            LedgerEntry.objects.filter(
+                payment_id=p_ok_id,
+                entry_type=LedgerEntry.ENTRY_DEBIT,
+                account_type=LedgerEntry.ACCOUNT_CUSTOMER_WALLET,
+            ).count(),
+            1,
+        )
+
+        # 4. Try a failed payment (100.00) -> wallet stays 400.00 and successful count stays 1
+        p_fail_id = self.customer_client.post('/api/customer/payments/', {
+            'category': 'FOOD',
+            'amount': '100.00',
+        }, format='json').data['payment']['id']
+        proc_fail = self.admin_client.post(f'/api/operations/payments/{p_fail_id}/process/', {
+            'outcome': 'FAILED',
+        }, format='json')
+        self.assertEqual(proc_fail.status_code, 200)
+
+        # 5. Duplicate callback on the 600.00 payment -> rejected (400), no extra deduction or count
+        dup_proc = self.admin_client.post(f'/api/operations/payments/{p_ok_id}/process/', {
+            'outcome': 'SUCCESS',
+        }, format='json')
+        self.assertEqual(dup_proc.status_code, 400)
+
+        self.assertEqual(
+            LedgerEntry.objects.filter(
+                payment_id=p_ok_id,
+                entry_type=LedgerEntry.ENTRY_DEBIT,
+            ).count(),
+            1,
+        )
+
+        # Verify Customer, Merchant, and Admin endpoints all report exact balance and successful count = 1
+        cust_after = self.customer_client.get('/api/wallet/')
+        self.assertEqual(cust_after.data['balance'], '400.00')
+        self.assertEqual(cust_after.data['summary']['successful_payment_count'], 1)
+        self.assertEqual(cust_after.data['summary']['posted_count'], 1)
+
+        merch_after = self.merchant_client.get('/api/merchant/overview/')
+        self.assertEqual(merch_after.data['merchant']['payable_balance'], '600.00')
+        self.assertEqual(merch_after.data['merchant']['successful_payment_count'], 1)
+
+        admin_dash = self.admin_client.get('/api/operations/dashboard/')
+        self.assertEqual(admin_dash.data['stats']['total_wallet_balance'], '400.00')
+        self.assertEqual(admin_dash.data['stats']['successful_payment_count'], 1)
+
+        admin_accounts = self.admin_client.get('/api/operations/accounts/')
+        self.assertEqual(admin_accounts.data['customers'][0]['wallet_balance'], '400.00')

@@ -7,8 +7,12 @@ class SettlementTransactionSerializer(serializers.ModelSerializer):
     payment_id = serializers.IntegerField(source='payment.id', read_only=True)
     payment_reference = serializers.CharField(source='payment.reference', read_only=True)
     category = serializers.CharField(source='payment.category', read_only=True)
-    customer_phone = serializers.CharField(source='payment.customer.profile.phone', read_only=True)
+    customer_phone = serializers.SerializerMethodField()
     payment_created_at = serializers.DateTimeField(source='payment.created_at', read_only=True)
+
+    def get_customer_phone(self, obj):
+        profile = getattr(obj.payment.customer, 'profile', None)
+        return profile.phone if profile else None
 
     class Meta:
         model = SettlementTransaction

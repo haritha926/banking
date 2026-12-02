@@ -1,5 +1,5 @@
 from django.conf import settings
-from django.db.models import Sum
+from django.db.models import Count, Q, Sum
 from rest_framework import status
 from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
@@ -38,13 +38,16 @@ class CustomerWalletView(APIView):
                 status=status.HTTP_404_NOT_FOUND,
             )
 
-        customer_payments = Payment.objects.filter(customer=request.user)
-        pending_total = customer_payments.filter(status=Payment.STATUS_PROVIDER_PENDING).aggregate(
-            total=Sum('amount')
-        )['total'] or 0
-        posted_total = customer_payments.filter(status=Payment.STATUS_LEDGER_POSTED).aggregate(
-            total=Sum('amount')
-        )['total'] or 0
+        agg = Payment.objects.filter(customer=request.user).aggregate(
+            total_count=Count('id', distinct=True),
+            pending_count=Count('id', filter=Q(status=Payment.STATUS_PROVIDER_PENDING), distinct=True),
+            posted_count=Count('id', filter=Q(status=Payment.STATUS_LEDGER_POSTED), distinct=True),
+            failed_count=Count('id', filter=Q(status=Payment.STATUS_FAILED), distinct=True),
+            pending_amount=Sum('amount', filter=Q(status=Payment.STATUS_PROVIDER_PENDING)),
+            posted_amount=Sum('amount', filter=Q(status=Payment.STATUS_LEDGER_POSTED)),
+        )
+        pending_total = agg['pending_amount'] or 0
+        posted_total = agg['posted_amount'] or 0
 
         merchants = list(
             Merchant.objects.order_by('id').values('merchant_id', 'business_name')
@@ -55,10 +58,11 @@ class CustomerWalletView(APIView):
         data['merchants'] = merchants
         data['gateway_mode'] = settings.PAYMENT_GATEWAY_MODE
         data['summary'] = {
-            'total_count': customer_payments.count(),
-            'pending_count': customer_payments.filter(status=Payment.STATUS_PROVIDER_PENDING).count(),
-            'posted_count': customer_payments.filter(status=Payment.STATUS_LEDGER_POSTED).count(),
-            'failed_count': customer_payments.filter(status=Payment.STATUS_FAILED).count(),
+            'total_count': agg['total_count'] or 0,
+            'pending_count': agg['pending_count'] or 0,
+            'posted_count': agg['posted_count'] or 0,
+            'successful_payment_count': agg['posted_count'] or 0,
+            'failed_count': agg['failed_count'] or 0,
             'pending_amount': f"{pending_total:.2f}",
             'posted_amount': f"{posted_total:.2f}",
         }

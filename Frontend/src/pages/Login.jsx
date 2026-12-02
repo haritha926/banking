@@ -19,8 +19,8 @@ const PORTAL_CONFIG = {
     label: 'Merchant',
     identifierLabel: 'Merchant ID',
     identifierPlaceholder: 'Enter merchant ID',
-    secretLabel: 'PIN',
-    secretPlaceholder: 'Enter PIN',
+    secretLabel: 'PIN / Password',
+    secretPlaceholder: 'Enter merchant PIN or password',
     Icon: Store,
   },
   ADMIN: {

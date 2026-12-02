@@ -74,12 +74,24 @@ def initiate_customer_payment(*, customer, category, amount, description='', mer
 
     merchant_code = (merchant_id or '').strip()
     if merchant_code:
-        merchant = Merchant.objects.filter(merchant_id=merchant_code).first()
+        merchant = (
+            Merchant.objects.select_related('user__profile').filter(merchant_id=merchant_code).first()
+            or Merchant.objects.select_related('user__profile').filter(merchant_id__iexact=merchant_code).first()
+        )
     else:
-        merchant = Merchant.objects.order_by('id').first()
+        merchant = (
+            Merchant.objects.select_related('user__profile')
+            .filter(user__is_active=True, user__profile__role='MERCHANT')
+            .order_by('id')
+            .first()
+        )
 
     if merchant is None:
         raise PaymentProcessingError('Target merchant account not found.')
+
+    merchant_profile = getattr(merchant.user, 'profile', None)
+    if not merchant.user.is_active or merchant_profile is None or merchant_profile.role != 'MERCHANT':
+        raise PaymentProcessingError('Target merchant account is inactive.')
 
     clean_description = (description or '').strip() or f'{category.title()} bill payment'
 
@@ -114,6 +126,11 @@ def process_payment(*, payment_id, outcome, admin_user, failure_reason=''):
     if payment.status != Payment.STATUS_PROVIDER_PENDING:
         raise PaymentProcessingError(
             f'Duplicate processing blocked: payment {payment.reference} is already {payment.status}.'
+        )
+
+    if LedgerEntry.objects.filter(payment=payment).exists():
+        raise PaymentProcessingError(
+            f'Duplicate ledger posting blocked for payment {payment.reference}.'
         )
 
     normalized_outcome = (outcome or '').strip().upper()

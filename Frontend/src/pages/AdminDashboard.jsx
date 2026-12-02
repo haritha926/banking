@@ -119,6 +119,16 @@ export default function AdminDashboard() {
     void loadAll(false);
   }, [loadAll]);
 
+  useEffect(() => {
+    const handleFocusRefresh = () => {
+      if (document.visibilityState === 'visible') {
+        void loadAll(true);
+      }
+    };
+    window.addEventListener('focus', handleFocusRefresh);
+    return () => window.removeEventListener('focus', handleFocusRefresh);
+  }, [loadAll]);
+
   function openPaymentConfirm(payment, outcome) {
     setConfirmState({
       open: true,
@@ -576,7 +586,7 @@ export default function AdminDashboard() {
               <div className="stats-grid">
                 <StatCard
                   label="Successful Transactions"
-                  value={String(stats.posted_count)}
+                  value={String(stats.successful_payment_count ?? stats.posted_count ?? 0)}
                   subtitle={`${formatMoney(stats.posted_amount)} LEDGER_POSTED`}
                   icon={CheckCircle2}
                   iconBg="#ecfdf5"
