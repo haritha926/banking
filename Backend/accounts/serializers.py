@@ -119,6 +119,7 @@ class RegisterSerializer(serializers.Serializer):
         return user
 
 
+
 class LoginSerializer(serializers.Serializer):
     """Validates login input across Customer, Merchant, and Admin portals."""
 
@@ -131,23 +132,42 @@ class LoginSerializer(serializers.Serializer):
     )
 
     def validate(self, attrs):
-        raw_identifier = (attrs.get('identifier') or attrs.get('username') or '').strip()
+        raw_identifier = (
+            attrs.get('identifier') or attrs.get('username') or ''
+        ).strip()
+
         if not raw_identifier:
-            raise serializers.ValidationError({'identifier': 'Mobile number, Merchant ID, or username is required.'})
+            raise serializers.ValidationError({
+                'identifier': 'Mobile number, Merchant ID, or username is required.'
+            })
 
         password = attrs.get('password')
         portal = attrs.get('portal')
 
         user = self._find_user(raw_identifier, portal)
+
         if user is None or not user.is_active or not user.check_password(password):
-            raise serializers.ValidationError({'detail': 'Invalid credentials.'})
+            raise serializers.ValidationError({
+                'detail': 'Invalid credentials.'
+            })
 
         profile = getattr(user, 'profile', None)
-        if profile is None:
-            raise serializers.ValidationError({'detail': 'User account is missing a role profile.'})
 
-        if portal and profile.role != portal:
-            raise serializers.ValidationError({'detail': f'This account does not have {portal.title()} portal access.'})
+        if portal == 'ADMIN':
+            if not (user.is_staff or user.is_superuser):
+                raise serializers.ValidationError({
+                    'detail': 'This account does not have Admin portal access.'
+                })
+        else:
+            if profile is None:
+                raise serializers.ValidationError({
+                    'detail': 'User account is missing a role profile.'
+                })
+
+            if portal and profile.role != portal:
+                raise serializers.ValidationError({
+                    'detail': f'This account does not have {portal.title()} portal access.'
+                })
 
         attrs['user'] = user
         return attrs
@@ -155,29 +175,56 @@ class LoginSerializer(serializers.Serializer):
     def _find_user(self, identifier, portal):
         if portal == 'CUSTOMER':
             normalized = normalize_phone_number(identifier, strict=False)
-            profile = UserProfile.objects.select_related('user').filter(phone=normalized, role='CUSTOMER').first()
+
+            profile = UserProfile.objects.select_related('user').filter(
+                phone=normalized,
+                role='CUSTOMER'
+            ).first()
+
             if profile:
                 return profile.user
-            return User.objects.select_related('profile').filter(username=normalized, profile__role='CUSTOMER').first()
+
+            return User.objects.select_related('profile').filter(
+                username=normalized,
+                profile__role='CUSTOMER'
+            ).first()
 
         if portal == 'MERCHANT':
-            merchant = Merchant.objects.select_related('user__profile').filter(merchant_id=identifier).first()
+            merchant = Merchant.objects.select_related(
+                'user__profile'
+            ).filter(merchant_id=identifier).first()
+
             if merchant:
                 return merchant.user
-            return User.objects.select_related('profile').filter(username=identifier, profile__role='MERCHANT').first()
+
+            return User.objects.select_related('profile').filter(
+                username=identifier,
+                profile__role='MERCHANT'
+            ).first()
 
         if portal == 'ADMIN':
-            return User.objects.select_related('profile').filter(username=identifier, profile__role='ADMIN').first()
+            return User.objects.filter(username=identifier).first()
 
-        # Fallback if portal is omitted
-        user = User.objects.select_related('profile').filter(username=identifier).first()
+        user = User.objects.select_related('profile').filter(
+            username=identifier
+        ).first()
+
         if user:
             return user
-        profile = UserProfile.objects.select_related('user').filter(phone=identifier).first()
+
+        profile = UserProfile.objects.select_related('user').filter(
+            phone=identifier
+        ).first()
+
         if profile:
             return profile.user
-        merchant = Merchant.objects.select_related('user').filter(merchant_id=identifier).first()
+
+        merchant = Merchant.objects.select_related('user').filter(
+            merchant_id=identifier
+        ).first()
+
         return merchant.user if merchant else None
+
 
 
 def serialize_user_summary(user):
@@ -188,7 +235,10 @@ def serialize_user_summary(user):
         'id': user.id,
         'username': user.username,
         'full_name': f"{user.first_name} {user.last_name}".strip() or user.username,
-        'role': profile.role if profile else None,
+        'role': (
+    'ADMIN' if user.is_staff or user.is_superuser
+    else profile.role if profile else None
+),
         'phone': profile.phone if profile else None,
         'merchant_id': merchant.merchant_id if merchant else None,
         'business_name': merchant.business_name if merchant else None,
