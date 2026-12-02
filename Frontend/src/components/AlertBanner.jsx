@@ -1,7 +1,15 @@
 import React from 'react';
 import { AlertCircle, CheckCircle2, Info, X } from 'lucide-react';
 
-export default function AlertBanner({ type = 'info', title = '', message, details = [], onClose }) {
+export default function AlertBanner({
+  type = 'info',
+  title = '',
+  message,
+  details = [],
+  actionLabel = '',
+  onAction,
+  onClose,
+}) {
   if (!message && !title) return null;
 
   const Icon = type === 'success' ? CheckCircle2 : type === 'error' ? AlertCircle : Info;
@@ -23,6 +31,13 @@ export default function AlertBanner({ type = 'info', title = '', message, detail
                   <span className="alert-metric-value tabular-nums">{item.value}</span>
                 </div>
               ))}
+            </div>
+          )}
+          {actionLabel && onAction && (
+            <div style={{ marginTop: 10 }}>
+              <button type="button" className="btn btn-primary btn-sm" onClick={onAction}>
+                {actionLabel}
+              </button>
             </div>
           )}
         </div>

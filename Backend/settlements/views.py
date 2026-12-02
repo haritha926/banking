@@ -1,6 +1,6 @@
 from decimal import Decimal
 
-from django.db.models import Sum
+from django.db.models import Q, Sum
 from rest_framework import status
 from rest_framework.response import Response
 from rest_framework.views import APIView
@@ -18,7 +18,8 @@ from payments.services import (
 from settlements.models import ReconciliationRecord, SettlementBatch, SettlementTransaction
 from settlements.serializers import SettlementBatchSerializer
 from settlements.services import SettlementError, create_settlement_batch
-from wallet.models import Wallet
+from wallet.models import Wallet, WalletRecharge
+from wallet.serializers import WalletRechargeSerializer
 
 
 def build_reconciliation_payload():
@@ -29,10 +30,12 @@ def build_reconciliation_payload():
     posted_payments = Payment.objects.filter(status=Payment.STATUS_LEDGER_POSTED)
     pending_payments = Payment.objects.filter(status=Payment.STATUS_PROVIDER_PENDING)
     failed_payments = Payment.objects.filter(status=Payment.STATUS_FAILED)
+    completed_recharges = WalletRecharge.objects.filter(status=WalletRecharge.STATUS_COMPLETED)
 
     total_posted = posted_payments.aggregate(total=Sum('amount'))['total'] or Decimal('0.00')
     total_pending = pending_payments.aggregate(total=Sum('amount'))['total'] or Decimal('0.00')
     total_failed = failed_payments.aggregate(total=Sum('amount'))['total'] or Decimal('0.00')
+    total_recharged = completed_recharges.aggregate(total=Sum('amount'))['total'] or Decimal('0.00')
 
     total_debits = (
         LedgerEntry.objects.filter(entry_type=LedgerEntry.ENTRY_DEBIT).aggregate(total=Sum('amount'))['total']
@@ -40,6 +43,14 @@ def build_reconciliation_payload():
     )
     total_credits = (
         LedgerEntry.objects.filter(entry_type=LedgerEntry.ENTRY_CREDIT).aggregate(total=Sum('amount'))['total']
+        or Decimal('0.00')
+    )
+    payment_credits = (
+        LedgerEntry.objects.filter(payment__isnull=False, entry_type=LedgerEntry.ENTRY_CREDIT).aggregate(total=Sum('amount'))['total']
+        or Decimal('0.00')
+    )
+    recharge_credits = (
+        LedgerEntry.objects.filter(recharge__isnull=False, entry_type=LedgerEntry.ENTRY_CREDIT).aggregate(total=Sum('amount'))['total']
         or Decimal('0.00')
     )
 
@@ -50,12 +61,14 @@ def build_reconciliation_payload():
     )
 
     non_posted_ledger_count = LedgerEntry.objects.exclude(
-        payment__status=Payment.STATUS_LEDGER_POSTED
+        Q(payment__isnull=False, payment__status=Payment.STATUS_LEDGER_POSTED)
+        | Q(recharge__isnull=False, recharge__status=WalletRecharge.STATUS_COMPLETED)
     ).count()
 
     ledger_balanced = total_debits == total_credits
     payments_matched = (
-        total_posted == total_credits
+        total_posted == payment_credits
+        and total_recharged == recharge_credits
         and total_posted == total_merchant_payable
         and total_posted == (total_settled + total_unsettled)
         and non_posted_ledger_count == 0
@@ -71,12 +84,20 @@ def build_reconciliation_payload():
             'issue': '' if ledger_balanced else f'Debit total ({total_debits:.2f}) does not equal credit total ({total_credits:.2f}).',
         },
         {
-            'name': 'Ledger Credits Match Posted Payments',
+            'name': 'Ledger Payment Credits Match Posted Payments',
             'expected': f'{total_posted:.2f}',
-            'actual': f'{total_credits:.2f}',
-            'passed': total_posted == total_credits,
-            'status': 'MATCHED' if total_posted == total_credits else 'MISMATCH',
-            'issue': '' if total_posted == total_credits else f'Posted payments ({total_posted:.2f}) differ from ledger credits ({total_credits:.2f}).',
+            'actual': f'{payment_credits:.2f}',
+            'passed': total_posted == payment_credits,
+            'status': 'MATCHED' if total_posted == payment_credits else 'MISMATCH',
+            'issue': '' if total_posted == payment_credits else f'Posted payments ({total_posted:.2f}) differ from payment ledger credits ({payment_credits:.2f}).',
+        },
+        {
+            'name': 'Ledger Recharge Credits Match Completed Recharges',
+            'expected': f'{total_recharged:.2f}',
+            'actual': f'{recharge_credits:.2f}',
+            'passed': total_recharged == recharge_credits,
+            'status': 'MATCHED' if total_recharged == recharge_credits else 'MISMATCH',
+            'issue': '' if total_recharged == recharge_credits else f'Completed recharges ({total_recharged:.2f}) differ from recharge ledger credits ({recharge_credits:.2f}).',
         },
         {
             'name': 'Merchant Payable Matches Posted Payments',
@@ -95,12 +116,12 @@ def build_reconciliation_payload():
             'issue': '' if total_posted == (total_settled + total_unsettled) else 'Settled + unsettled totals do not match posted payments.',
         },
         {
-            'name': 'Zero Ledger Postings for Pending/Failed Payments',
+            'name': 'Zero Ledger Postings for Pending/Failed Transactions',
             'expected': '0',
             'actual': str(non_posted_ledger_count),
             'passed': non_posted_ledger_count == 0,
             'status': 'MATCHED' if non_posted_ledger_count == 0 else 'MISMATCH',
-            'issue': '' if non_posted_ledger_count == 0 else f'Found {non_posted_ledger_count} ledger entry(ies) linked to non-posted payments.',
+            'issue': '' if non_posted_ledger_count == 0 else f'Found {non_posted_ledger_count} ledger entry(ies) linked to non-posted payments or recharges.',
         },
     ]
 
@@ -417,6 +438,42 @@ class AdminAccountsListView(APIView):
             {
                 'customers': customers,
                 'merchants': merchants,
+            },
+            status=status.HTTP_200_OK,
+        )
+
+
+class AdminRechargeListView(APIView):
+    """Read-only view for Admin to inspect all wallet recharge transactions."""
+
+    permission_classes = [IsAdminRole]
+
+    def get(self, request):
+        status_filter = (request.query_params.get('status') or '').strip().upper()
+        recharges = (
+            WalletRecharge.objects.select_related('user__profile')
+            .order_by('-created_at')
+        )
+        if status_filter:
+            recharges = recharges.filter(status=status_filter)
+
+        all_recharges = WalletRecharge.objects.all()
+        completed_qs = all_recharges.filter(status=WalletRecharge.STATUS_COMPLETED)
+        failed_qs = all_recharges.filter(status=WalletRecharge.STATUS_FAILED)
+        created_qs = all_recharges.filter(status=WalletRecharge.STATUS_CREATED)
+
+        completed_amount = completed_qs.aggregate(total=Sum('amount'))['total'] or Decimal('0.00')
+
+        return Response(
+            {
+                'recharges': WalletRechargeSerializer(recharges, many=True).data,
+                'summary': {
+                    'total_count': all_recharges.count(),
+                    'completed_count': completed_qs.count(),
+                    'completed_amount': f'{completed_amount:.2f}',
+                    'failed_count': failed_qs.count(),
+                    'created_count': created_qs.count(),
+                },
             },
             status=status.HTTP_200_OK,
         )

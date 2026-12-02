@@ -17,7 +17,7 @@ class AdminLedgerListView(APIView):
     permission_classes = [IsAdminRole]
 
     def get(self, request):
-        entries = LedgerEntry.objects.select_related('payment').order_by('-created_at', '-id')
+        entries = LedgerEntry.objects.select_related('payment', 'recharge').order_by('-created_at', '-id')
 
         total_debits = (
             entries.filter(entry_type=LedgerEntry.ENTRY_DEBIT).aggregate(total=Sum('amount'))['total']

@@ -66,6 +66,10 @@ export const customerApi = {
   getWallet: () => api.get('/wallet/'),
   getPayments: () => api.get('/customer/payments/'),
   createPayment: (payload) => api.post('/customer/payments/', payload),
+  getRecharges: () => api.get('/wallet/recharge/'),
+  createRechargeOrder: (payload) => api.post('/wallet/recharge/orders/', payload),
+  verifyRecharge: (payload) => api.post('/wallet/recharge/verify/', payload),
+  sandboxRechargeCallback: (payload) => api.post('/wallet/recharge/sandbox-callback/', payload),
 };
 
 export const merchantApi = {
@@ -75,6 +79,10 @@ export const merchantApi = {
 export const adminApi = {
   getDashboard: () => api.get('/operations/dashboard/'),
   getAccounts: () => api.get('/operations/accounts/'),
+  getRecharges: (statusFilter = '') =>
+    api.get('/operations/recharges/', {
+      params: statusFilter ? { status: statusFilter } : {},
+    }),
   getPayments: (statusFilter = '') =>
     api.get('/operations/payments/', {
       params: statusFilter ? { status: statusFilter } : {},

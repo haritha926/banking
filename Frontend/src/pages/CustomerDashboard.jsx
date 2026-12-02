@@ -6,11 +6,13 @@ import {
   History,
   LayoutDashboard,
   Loader2,
+  PlusCircle,
   Search,
   Send,
   Utensils,
   Wallet,
 } from 'lucide-react';
+import AddMoneyModal from '../components/AddMoneyModal';
 import AlertBanner from '../components/AlertBanner';
 import ConfirmModal from '../components/ConfirmModal';
 import DashboardLayout from '../components/DashboardLayout';
@@ -24,6 +26,7 @@ export default function CustomerDashboard() {
   const [activeTab, setActiveTab] = useState('overview');
   const [wallet, setWallet] = useState(null);
   const [payments, setPayments] = useState([]);
+  const [recharges, setRecharges] = useState([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
 
@@ -33,7 +36,18 @@ export default function CustomerDashboard() {
   const [description, setDescription] = useState('');
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [submitting, setSubmitting] = useState(false);
-  const [alert, setAlert] = useState({ type: '', title: '', message: '', details: [] });
+  const [alert, setAlert] = useState({
+    type: '',
+    title: '',
+    message: '',
+    details: [],
+    actionLabel: '',
+    shortfallAmount: '',
+  });
+
+  const [addMoneyOpen, setAddMoneyOpen] = useState(false);
+  const [addMoneyInitialAmount, setAddMoneyInitialAmount] = useState('');
+  const [pendingPaymentDraft, setPendingPaymentDraft] = useState(null);
 
   const [searchTerm, setSearchTerm] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
@@ -44,13 +58,15 @@ export default function CustomerDashboard() {
     }
 
     try {
-      const [walletRes, paymentsRes] = await Promise.all([
+      const [walletRes, paymentsRes, rechargesRes] = await Promise.all([
         customerApi.getWallet(),
         customerApi.getPayments(),
+        customerApi.getRecharges(),
       ]);
       const walletData = walletRes.data;
       setWallet(walletData);
       setPayments(paymentsRes.data.payments || []);
+      setRecharges(rechargesRes.data.recharges || []);
       if (walletData.merchants?.length > 0) {
         setSelectedMerchantId((prev) => prev || walletData.merchants[0].merchant_id);
       }
@@ -60,6 +76,8 @@ export default function CustomerDashboard() {
         title: '',
         message: extractApiError(err, 'Failed to load wallet and transaction history.'),
         details: [],
+        actionLabel: '',
+        shortfallAmount: '',
       });
     } finally {
       setLoading(false);
@@ -88,7 +106,59 @@ export default function CustomerDashboard() {
         { label: 'Required Amount', value: reqFmt },
         { label: 'Remaining Needed', value: shortFmt },
       ],
+      actionLabel: `Add Money (${shortFmt}+)`,
+      shortfallAmount: shortfallNum.toFixed(2),
     };
+  }
+
+  function openAddMoneyModal(presetAmount = '', draftToResume = null) {
+    setPendingPaymentDraft(draftToResume);
+    setAddMoneyInitialAmount(presetAmount);
+    setAddMoneyOpen(true);
+  }
+
+  async function handleRechargeSuccess(data) {
+    setAddMoneyOpen(false);
+    await loadData(true);
+
+    if (pendingPaymentDraft) {
+      setSelectedMerchantId(pendingPaymentDraft.merchant_id);
+      setCategory(pendingPaymentDraft.category);
+      setAmount(pendingPaymentDraft.amount);
+      setDescription(pendingPaymentDraft.description);
+      setActiveTab('overview');
+      setAlert({
+        type: 'success',
+        title: 'Wallet Recharged — Ready to Retry Payment',
+        message: `${data.message} Your ${formatMoney(pendingPaymentDraft.amount, currency)} ${pendingPaymentDraft.category} payment is ready—click "Review & Confirm Payment" to complete it.`,
+        details: [],
+        actionLabel: '',
+        shortfallAmount: '',
+      });
+      setPendingPaymentDraft(null);
+      return;
+    }
+
+    setAlert({
+      type: 'success',
+      title: 'Wallet Recharged Successfully',
+      message: data.message || `Wallet credited successfully.`,
+      details: [],
+      actionLabel: '',
+      shortfallAmount: '',
+    });
+  }
+
+  function handleRechargeFailure(msg) {
+    void loadData(true);
+    setAlert({
+      type: 'error',
+      title: 'Wallet Recharge Failed',
+      message: msg,
+      details: [],
+      actionLabel: '',
+      shortfallAmount: '',
+    });
   }
 
   function handleReviewPayment(e) {
@@ -186,6 +256,13 @@ export default function CustomerDashboard() {
       icon: History,
       badge: payments.length,
     },
+    {
+      id: 'recharges',
+      label: 'Wallet Recharges',
+      description: 'View gateway orders and verified wallet top-up history',
+      icon: PlusCircle,
+      badge: recharges.length,
+    },
   ];
 
   const currency = wallet?.currency || 'LRD';
@@ -282,7 +359,21 @@ export default function CustomerDashboard() {
         title={alert.title}
         message={alert.message}
         details={alert.details}
-        onClose={() => setAlert({ type: '', title: '', message: '', details: [] })}
+        actionLabel={alert.actionLabel}
+        onAction={
+          alert.shortfallAmount
+            ? () =>
+                openAddMoneyModal(alert.shortfallAmount, {
+                  merchant_id: selectedMerchantId,
+                  category,
+                  amount,
+                  description,
+                })
+            : undefined
+        }
+        onClose={() =>
+          setAlert({ type: '', title: '', message: '', details: [], actionLabel: '', shortfallAmount: '' })
+        }
       />
 
       {loading ? (
@@ -305,6 +396,16 @@ export default function CustomerDashboard() {
               <div className="hero-balance-label">Available Balance</div>
               <div className="hero-balance-value tabular-nums">
                 {formatMoney(wallet?.balance, currency)}
+              </div>
+              <div style={{ marginTop: 10 }}>
+                <button
+                  type="button"
+                  className="btn btn-primary btn-sm"
+                  onClick={() => openAddMoneyModal('', null)}
+                >
+                  <PlusCircle size={15} />
+                  Add Money
+                </button>
               </div>
             </div>
           </div>
@@ -500,8 +601,96 @@ export default function CustomerDashboard() {
               {renderPaymentsTable(filteredPayments)}
             </div>
           )}
+
+          {activeTab === 'recharges' && (
+            <div className="panel-card">
+              <div className="panel-header">
+                <div>
+                  <h2 className="panel-title">Wallet Recharge History ({recharges.length})</h2>
+                  <p className="panel-subtitle">
+                    Gateway orders and server-verified wallet credits
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  className="btn btn-primary btn-sm"
+                  onClick={() => openAddMoneyModal('', null)}
+                >
+                  <PlusCircle size={15} />
+                  Add Money
+                </button>
+              </div>
+              {recharges.length === 0 ? (
+                <EmptyState
+                  title="No wallet recharges yet"
+                  description="Click 'Add Money' to recharge your digital wallet."
+                  icon={PlusCircle}
+                />
+              ) : (
+                <div className="table-wrap">
+                  <table className="data-table">
+                    <thead>
+                      <tr>
+                        <th>Recharge Ref</th>
+                        <th>Gateway Order ID</th>
+                        <th>Payment ID</th>
+                        <th>Gateway</th>
+                        <th>Amount</th>
+                        <th>Date</th>
+                        <th>Time</th>
+                        <th>Status</th>
+                        <th>Notes</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {recharges.map((r) => {
+                        const { date, time } = formatDateParts(r.created_at);
+                        return (
+                          <tr key={r.id}>
+                            <td className="mono">{r.reference}</td>
+                            <td className="mono">{r.gateway_order_id}</td>
+                            <td className="mono">{r.gateway_payment_id || '—'}</td>
+                            <td>{r.gateway}</td>
+                            <td className="tabular-nums" style={{ fontWeight: 700, color: '#059669' }}>
+                              +{formatMoney(r.amount, r.currency)}
+                            </td>
+                            <td className="tabular-nums">{date}</td>
+                            <td className="tabular-nums">{time}</td>
+                            <td>
+                              <StatusBadge status={r.status} />
+                            </td>
+                            <td style={{ color: r.status === 'FAILED' ? '#b91c1c' : '#475569', fontSize: '0.82rem' }}>
+                              {r.status === 'FAILED' && r.failure_reason ? r.failure_reason : '—'}
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
+          )}
         </>
       )}
+
+      <AddMoneyModal
+        open={addMoneyOpen}
+        currentBalance={wallet?.balance || '0.00'}
+        currency={currency}
+        initialAmount={addMoneyInitialAmount}
+        pendingPaymentNote={
+          pendingPaymentDraft
+            ? `After adding money, you will return to your ${formatMoney(pendingPaymentDraft.amount, currency)} ${pendingPaymentDraft.category} payment.`
+            : ''
+        }
+        onSuccess={handleRechargeSuccess}
+        onFailure={handleRechargeFailure}
+        onClose={() => {
+          setAddMoneyOpen(false);
+          setPendingPaymentDraft(null);
+        }}
+      />
 
       <ConfirmModal
         open={confirmOpen}

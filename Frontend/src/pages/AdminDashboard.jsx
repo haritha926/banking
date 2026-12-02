@@ -8,6 +8,7 @@ import {
   Landmark,
   LayoutDashboard,
   Loader2,
+  PlusCircle,
   Scale,
   Search,
   ShieldCheck,
@@ -46,6 +47,9 @@ export default function AdminDashboard() {
   const [accountSearch, setAccountSearch] = useState('');
   const [accountTypeFilter, setAccountTypeFilter] = useState('ALL');
   const [accountStatusFilter, setAccountStatusFilter] = useState('');
+  const [rechargesData, setRechargesData] = useState({ recharges: [], summary: {} });
+  const [rechargeSearch, setRechargeSearch] = useState('');
+  const [rechargeStatusFilter, setRechargeStatusFilter] = useState('');
   const [reconciliation, setReconciliation] = useState(null);
   const [savingRecon, setSavingRecon] = useState(false);
 
@@ -63,7 +67,7 @@ export default function AdminDashboard() {
     }
 
     try {
-      const [dashRes, pendingRes, allPayRes, ledgerRes, eligRes, batchRes, reconRes, accRes] =
+      const [dashRes, pendingRes, allPayRes, ledgerRes, eligRes, batchRes, reconRes, accRes, rchRes] =
         await Promise.all([
           adminApi.getDashboard(),
           adminApi.getPayments('PROVIDER_PENDING'),
@@ -73,6 +77,7 @@ export default function AdminDashboard() {
           adminApi.getSettlements(),
           adminApi.getReconciliation(),
           adminApi.getAccounts(),
+          adminApi.getRecharges(),
         ]);
 
       setStats(dashRes.data.stats);
@@ -93,6 +98,10 @@ export default function AdminDashboard() {
       setAccountsData({
         customers: accRes.data.customers || [],
         merchants: accRes.data.merchants || [],
+      });
+      setRechargesData({
+        recharges: rchRes.data.recharges || [],
+        summary: rchRes.data.summary || {},
       });
       setSelectedPaymentIds([]);
     } catch (err) {
@@ -286,6 +295,13 @@ export default function AdminDashboard() {
       icon: Users,
       badge: accountsData.customers.length + accountsData.merchants.length,
     },
+    {
+      id: 'recharges',
+      label: 'Wallet Recharges',
+      description: 'Audit customer wallet recharge orders and gateway verification status',
+      icon: PlusCircle,
+      badge: rechargesData.recharges.length,
+    },
   ];
 
   const filteredPayments = allPayments.filter((p) => {
@@ -336,6 +352,19 @@ export default function AdminDashboard() {
       m.merchant_name.toLowerCase().includes(q) ||
       m.merchant_id.toLowerCase().includes(q) ||
       m.username.toLowerCase().includes(q);
+    return matchesStatus && matchesQuery;
+  });
+
+  const filteredRecharges = rechargesData.recharges.filter((r) => {
+    const matchesStatus = !rechargeStatusFilter || r.status === rechargeStatusFilter;
+    const q = rechargeSearch.trim().toLowerCase();
+    const matchesQuery =
+      !q ||
+      r.reference.toLowerCase().includes(q) ||
+      r.gateway_order_id.toLowerCase().includes(q) ||
+      (r.gateway_payment_id || '').toLowerCase().includes(q) ||
+      (r.customer_phone || '').toLowerCase().includes(q) ||
+      (r.customer_name || '').toLowerCase().includes(q);
     return matchesStatus && matchesQuery;
   });
 
@@ -1357,6 +1386,130 @@ export default function AdminDashboard() {
                   )}
                 </div>
               )}
+            </>
+          )}
+
+          {activeTab === 'recharges' && (
+            <>
+              <div className="stats-grid">
+                <StatCard
+                  label="Completed Recharges"
+                  value={formatMoney(rechargesData.summary?.completed_amount)}
+                  subtitle={`${rechargesData.summary?.completed_count ?? 0} verified credit(s)`}
+                  icon={CheckCircle2}
+                  iconBg="#ecfdf5"
+                  iconColor="#059669"
+                  accent="green"
+                />
+                <StatCard
+                  label="Failed Recharges"
+                  value={String(rechargesData.summary?.failed_count ?? 0)}
+                  subtitle="Zero wallet balance impact"
+                  icon={AlertCircle}
+                  iconBg="#fef2f2"
+                  iconColor="#dc2626"
+                  accent="rose"
+                />
+                <StatCard
+                  label="Pending Gateway Orders"
+                  value={String(rechargesData.summary?.created_count ?? 0)}
+                  subtitle="Awaiting gateway verification"
+                  icon={Clock}
+                  iconBg="#fffbeb"
+                  iconColor="#d97706"
+                  accent="amber"
+                />
+              </div>
+
+              <div className="panel-card">
+                <div className="panel-header">
+                  <div>
+                    <h2 className="panel-title">Wallet Recharge Audit Log ({filteredRecharges.length})</h2>
+                    <p className="panel-subtitle">
+                      Read-only audit of gateway-verified customer wallet recharges (manual credits disabled)
+                    </p>
+                  </div>
+                  <div className="filter-bar">
+                    <div className="search-input-wrap">
+                      <Search size={15} />
+                      <input
+                        type="text"
+                        className="form-control"
+                        placeholder="Search ref, order ID, customer..."
+                        value={rechargeSearch}
+                        onChange={(e) => setRechargeSearch(e.target.value)}
+                      />
+                    </div>
+                    <select
+                      aria-label="Filter recharge status"
+                      className="form-control"
+                      style={{ width: 170 }}
+                      value={rechargeStatusFilter}
+                      onChange={(e) => setRechargeStatusFilter(e.target.value)}
+                    >
+                      <option value="">All Statuses</option>
+                      <option value="COMPLETED">COMPLETED</option>
+                      <option value="CREATED">CREATED</option>
+                      <option value="FAILED">FAILED</option>
+                    </select>
+                  </div>
+                </div>
+                {filteredRecharges.length === 0 ? (
+                  <EmptyState
+                    title="No wallet recharge records found"
+                    description="Customer gateway recharge transactions will appear here."
+                    icon={PlusCircle}
+                  />
+                ) : (
+                  <div className="table-wrap">
+                    <table className="data-table">
+                      <thead>
+                        <tr>
+                          <th>Recharge Ref</th>
+                          <th>Customer</th>
+                          <th>Gateway Order / Payment ID</th>
+                          <th>Gateway</th>
+                          <th>Amount</th>
+                          <th>Status</th>
+                          <th>Created</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {filteredRecharges.map((r) => {
+                          const { date, time } = formatDateParts(r.created_at);
+                          return (
+                            <tr key={r.id}>
+                              <td className="mono">{r.reference}</td>
+                              <td>
+                                <div style={{ fontWeight: 600 }}>{r.customer_name}</div>
+                                <div className="mono" style={{ fontSize: '0.76rem', color: '#64748b' }}>
+                                  {r.customer_phone || r.customer_username}
+                                </div>
+                              </td>
+                              <td>
+                                <div className="mono">{r.gateway_order_id}</div>
+                                <div className="mono" style={{ fontSize: '0.76rem', color: '#64748b' }}>
+                                  {r.gateway_payment_id || 'Pending verification'}
+                                </div>
+                              </td>
+                              <td>{r.gateway}</td>
+                              <td className="tabular-nums" style={{ fontWeight: 700 }}>
+                                {formatMoney(r.amount, r.currency)}
+                              </td>
+                              <td>
+                                <StatusBadge status={r.status} />
+                              </td>
+                              <td className="tabular-nums">
+                                {date} {time}
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </div>
             </>
           )}
         </>

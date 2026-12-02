@@ -7,6 +7,7 @@ from settlements.views import (
     AdminEligibleSettlementPaymentsView,
     AdminPaymentListView,
     AdminProcessPaymentView,
+    AdminRechargeListView,
     AdminReconciliationView,
     AdminSettlementBatchListCreateView,
 )
@@ -14,6 +15,7 @@ from settlements.views import (
 urlpatterns = [
     path('dashboard/', AdminDashboardStatsView.as_view(), name='admin-dashboard'),
     path('accounts/', AdminAccountsListView.as_view(), name='admin-accounts'),
+    path('recharges/', AdminRechargeListView.as_view(), name='admin-recharges'),
     path('payments/', AdminPaymentListView.as_view(), name='admin-payments'),
     path('payments/<int:payment_id>/process/', AdminProcessPaymentView.as_view(), name='admin-process-payment'),
     path('ledger/', AdminLedgerListView.as_view(), name='admin-ledger'),

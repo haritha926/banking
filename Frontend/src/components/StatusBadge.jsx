@@ -12,7 +12,9 @@ import {
 
 const STATUS_MAP = {
   PROVIDER_PENDING: { label: 'PROVIDER_PENDING', className: 'badge-pending', Icon: Clock },
+  CREATED: { label: 'CREATED', className: 'badge-pending', Icon: Clock },
   LEDGER_POSTED: { label: 'LEDGER_POSTED', className: 'badge-success', Icon: CheckCircle2 },
+  COMPLETED: { label: 'COMPLETED', className: 'badge-success', Icon: CheckCircle2 },
   FAILED: { label: 'FAILED', className: 'badge-danger', Icon: AlertCircle },
   SETTLEMENT_SIMULATED_ONLY: { label: 'SETTLEMENT_SIMULATED_ONLY', className: 'badge-info', Icon: ShieldCheck },
   SIMULATED_ONLY: { label: 'SIMULATED_ONLY', className: 'badge-info', Icon: ShieldCheck },

@@ -209,3 +209,15 @@ if not DEBUG:
     SECURE_PROXY_SSL_HEADER = ('HTTP_X_FORWARDED_PROTO', 'https')
     SESSION_COOKIE_SECURE = True
     CSRF_COOKIE_SECURE = True
+
+
+# Payment Gateway Configuration (Razorpay Test/Live or Signed Sandbox Gateway)
+RAZORPAY_KEY_ID = os.environ.get('RAZORPAY_KEY_ID', '').strip()
+RAZORPAY_KEY_SECRET = os.environ.get('RAZORPAY_KEY_SECRET', '').strip()
+RAZORPAY_WEBHOOK_SECRET = os.environ.get('RAZORPAY_WEBHOOK_SECRET', '').strip()
+PAYMENT_GATEWAY_MODE = os.environ.get(
+    'PAYMENT_GATEWAY_MODE',
+    'RAZORPAY' if (RAZORPAY_KEY_ID and RAZORPAY_KEY_SECRET) else 'SANDBOX',
+).strip().upper()
+PAYMENT_GATEWAY_SECRET = os.environ.get('PAYMENT_GATEWAY_SECRET', '').strip()
+
